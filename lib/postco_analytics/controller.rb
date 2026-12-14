@@ -1,0 +1,200 @@
+# frozen_string_literal: true
+
+require "action_controller"
+
+module PostcoAnalytics
+  # The five analytics endpoints, for a product's controller to include. The product's controller
+  # authenticates first and defines:
+  #
+  #   analytics_catalog                  -> the product's Catalog
+  #   analytics_shop                     -> the shop the credential names
+  #   correlation_id                     -> the request's correlation id
+  #   authorize_analytics_metric!(metric) -> raise when this caller may not read the metric
+  #   analytics_metric_listed?(metric)    -> whether list_metrics shows it to this caller
+  module Controller
+    extend ActiveSupport::Concern
+
+    PERIOD_KEYS = ["relative_range", "start_date", "end_date"].freeze
+
+    included do
+      # Rails would wrap a JSON body under a key named after the controller, which breaks the
+      # unknown-argument check.
+      wrap_parameters(false)
+
+      rescue_from PostcoAnalytics::Error, with: :render_analytics_error
+      rescue_from ActionController::ParameterMissing, with: :render_analytics_parameter_missing
+    end
+
+    # GET metrics
+    def list_metrics
+      reject_unknown_arguments("class")
+
+      metrics = analytics_catalog.by_class(params[:class]).select { |metric| analytics_metric_listed?(metric) }
+
+      render_analytics(
+        data: { metrics: metrics.map { |metric| metric.to_summary(shop: analytics_shop) } },
+        meta: {
+          definition_version: analytics_catalog.definition_version,
+          row_count: metrics.size,
+          as_of: Time.current.utc.iso8601,
+          correlation_id: correlation_id,
+        },
+      )
+    end
+
+    # GET metrics/:key
+    def describe_metric
+      reject_unknown_arguments
+
+      metric = analytics_catalog.fetch(params[:key])
+      authorize_analytics_metric!(metric)
+
+      render_analytics(
+        data: metric.to_description(shop: analytics_shop),
+        meta: {
+          definition_version: analytics_catalog.definition_version,
+          row_count: 1,
+          as_of: Time.current.utc.iso8601,
+          correlation_id: correlation_id,
+        },
+      )
+    end
+
+    # POST query
+    def query_metric
+      reject_unknown_arguments(["metric", "relative_range", "start_date", "end_date", "grain", "filters"])
+
+      render_analytics(
+        QueryService.new(
+          shop: analytics_shop,
+          metric: resolved_metric,
+          time_range: resolved_time_range(params),
+          grain: params[:grain],
+          filters: permitted_filters,
+          correlation_id: correlation_id,
+        ).call,
+      )
+    end
+
+    # POST breakdown
+    def breakdown_metric
+      reject_unknown_arguments(["metric", "relative_range", "start_date", "end_date", "dimension", "limit", "filters"])
+
+      render_analytics(
+        BreakdownService.new(
+          shop: analytics_shop,
+          metric: resolved_metric,
+          time_range: resolved_time_range(params),
+          dimension: params.require(:dimension),
+          limit: params[:limit],
+          filters: permitted_filters,
+          correlation_id: correlation_id,
+        ).call,
+      )
+    end
+
+    # POST compare
+    def compare_periods
+      reject_unknown_arguments(["metric", "period_a", "period_b", "dimension", "limit", "filters"])
+
+      render_analytics(
+        ComparisonService.new(
+          shop: analytics_shop,
+          metric: resolved_metric,
+          period_a: resolved_period(:period_a),
+          period_b: resolved_period(:period_b),
+          dimension: params[:dimension],
+          limit: params[:limit],
+          filters: permitted_filters,
+          correlation_id: correlation_id,
+        ).call,
+      )
+    end
+
+    private
+
+    def render_analytics(payload)
+      body = payload.to_json
+
+      if body.bytesize > Limits::MAX_RESPONSE_BYTES
+        actual = ActiveSupport::NumberHelper.number_to_human_size(body.bytesize)
+        cap = ActiveSupport::NumberHelper.number_to_human_size(Limits::MAX_RESPONSE_BYTES)
+
+        raise ResponseTooLargeError,
+          "Response is #{actual}. Maximum is #{cap}. Narrow the range, use a coarser grain, or lower the limit."
+      end
+
+      render(json: body)
+    end
+
+    def render_analytics_error(exception)
+      payload = exception.as_json
+      payload[:error][:correlation_id] ||= correlation_id
+      render(json: payload, status: exception.http_status)
+    end
+
+    def render_analytics_parameter_missing(exception)
+      render_analytics_error(InvalidArgumentError.new("Missing required parameter '#{exception.param}'."))
+    end
+
+    def reject_unknown_arguments(*permitted)
+      supplied = request.query_parameters.keys | request.request_parameters.keys
+      unexpected = supplied - permitted.flatten.map(&:to_s)
+      return if unexpected.empty?
+
+      raise InvalidArgumentError,
+        "Unknown #{"argument".pluralize(unexpected.size)} " \
+          "#{unexpected.sort.join(", ")}. " \
+          "This operation accepts #{permitted.flatten.sort.join(", ").presence || "no arguments"}."
+    end
+
+    def permitted_filters
+      raw = params[:filters]
+      return {} if raw.blank?
+
+      unless raw.respond_to?(:to_unsafe_h) || raw.is_a?(Hash)
+        raise InvalidArgumentError, "filters must be an object of filter keys to lists of values."
+      end
+
+      hash = raw.respond_to?(:to_unsafe_h) ? raw.to_unsafe_h : raw
+      hash.to_h { |key, values| [key.to_s, Array.wrap(values).map(&:to_s)] }
+    end
+
+    def resolved_metric
+      analytics_catalog.fetch(params.require(:metric)).tap { |metric| authorize_analytics_metric!(metric) }
+    end
+
+    def resolved_time_range(source)
+      TimeRange.resolve(
+        time_zone: analytics_catalog.time_zone_for(analytics_shop),
+        relative_range: source[:relative_range],
+        start_date: source[:start_date],
+        end_date: source[:end_date],
+      )
+    end
+
+    def resolved_period(key)
+      period = params[key]
+
+      if period.blank?
+        raise InvalidArgumentError,
+          "#{key} is required. Give each period either a relative_range, or a start_date " \
+            "and end_date as YYYY-MM-DD."
+      end
+
+      attributes = (period.respond_to?(:to_unsafe_h) ? period.to_unsafe_h : period.to_h).stringify_keys
+      reject_unknown_period_keys(key, attributes)
+      resolved_time_range(attributes.symbolize_keys)
+    end
+
+    # The top-level guard only sees top-level keys, so nested period arguments go here.
+    def reject_unknown_period_keys(key, attributes)
+      unexpected = attributes.keys - PERIOD_KEYS
+      return if unexpected.empty?
+
+      raise InvalidArgumentError,
+        "Unknown #{"key".pluralize(unexpected.size)} #{unexpected.sort.join(", ")} in #{key}. " \
+          "A period accepts #{PERIOD_KEYS.join(", ")}."
+    end
+  end
+end
