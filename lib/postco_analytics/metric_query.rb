@@ -59,7 +59,7 @@ module PostcoAnalytics
     def rank(groups, limit, attributes = {})
       ranked = groups
         .reject { |label, _amount| label.blank? }
-        .sort_by { |label, amount| [-amount.to_i, label.to_s] }
+        .sort_by { |label, amount| [-Value.integer(amount, unit: metric.unit), label.to_s] }
 
       {
         groups: ranked.first(limit).map do |label, amount|

@@ -89,7 +89,11 @@ module PostcoAnalytics
           second = contract_query(metric, shop, contract_range(DAY + 1, DAY + 1, zone)).total
 
           refute(Value.empty?(first), "#{metric.key} in #{zone}: nothing on #{DAY}")
-          assert_equal(second.to_i, first.to_i, "#{metric.key} in #{zone}: the two days differ")
+          assert_equal(
+            Value.integer(second, unit: metric.unit),
+            Value.integer(first, unit: metric.unit),
+            "#{metric.key} in #{zone}: the two days differ",
+          )
         end
       end
     end

@@ -9,18 +9,29 @@ module PostcoAnalytics
     UNITS = ["count", "minor_currency_units", "ratio"].freeze
     RATIO_EXPONENT = 4
 
-    # @param amount [Integer, Fraction] a count, an amount in minor currency units, or a ratio
+    # @param amount [Integer, Fraction] a count, an amount in minor currency units, a ratio, or
+    #   an average amount of money as its two parts
     def encode(amount, unit:, currency: nil)
+      integer = integer(amount, unit: unit)
+
       case unit
-      when "ratio" then encode_ratio(amount)
-      when "minor_currency_units" then encode_money(integer(amount), currency)
-      else
-        integer = integer(amount)
-        { value: integer, formatted: format_count(integer), currency: nil, exponent: nil }
+      when "ratio"
+        { value: integer, formatted: format("%.2f%%", integer / 100.0), currency: nil, exponent: RATIO_EXPONENT }
+      when "minor_currency_units" then encode_money(integer, currency)
+      else { value: integer, formatted: format_count(integer), currency: nil, exponent: nil }
       end
     end
 
-    # A ratio is empty when it has nothing to divide by; a zero numerator is a real 0%.
+    # The one place a Fraction is divided: a ratio into ten-thousandths, an average amount of
+    # money into whole minor units, rounded half to even as Money rounds.
+    def integer(amount, unit:)
+      return divide(amount, unit) if amount.is_a?(Fraction)
+      raise ArgumentError, "a ratio must be a PostcoAnalytics::Fraction, got #{amount.inspect}" if unit == "ratio"
+
+      amount.to_i
+    end
+
+    # A Fraction is empty when it has nothing to divide by; a zero numerator is a real 0.
     def empty?(amount)
       amount.is_a?(Fraction) ? amount.empty? : amount.to_i.zero?
     end
@@ -30,13 +41,6 @@ module PostcoAnalytics
     end
 
     private
-
-    def encode_ratio(amount)
-      raise ArgumentError, "a ratio must be a PostcoAnalytics::Fraction, got #{amount.inspect}" unless amount.is_a?(Fraction)
-
-      integer = amount.to_i
-      { value: integer, formatted: format("%.2f%%", integer / 100.0), currency: nil, exponent: RATIO_EXPONENT }
-    end
 
     # Read back off the Money, so `currency` can never name something other than what `formatted` rendered.
     def encode_money(integer, currency)
@@ -49,10 +53,14 @@ module PostcoAnalytics
       }
     end
 
-    def integer(amount)
-      raise ArgumentError, "only a ratio metric can return a Fraction" if amount.is_a?(Fraction)
+    def divide(fraction, unit)
+      return 0 if fraction.empty?
 
-      amount.to_i
+      case unit
+      when "ratio" then Rational(fraction.numerator * 10_000, fraction.denominator).round
+      when "minor_currency_units" then Rational(fraction.numerator, fraction.denominator).round(half: :even)
+      else raise ArgumentError, "only a ratio or money metric can return a Fraction"
+      end
     end
   end
 end

@@ -54,7 +54,7 @@ module FakeProduct
     def summary = currencies.sort.join(" and ").presence
   end
 
-  # Counts or sums facts. Series come from the gem's rollup of `daily`.
+  # Counts, sums or averages facts. Series come from the gem's rollup of `daily`.
   class Facts < PostcoAnalytics::Reader
     include PostcoAnalytics::Reader::DailyRollup
 
@@ -67,13 +67,14 @@ module FakeProduct
         kind: :statuses, apply: ->(rows, values) { rows.select { |row| values.include?(row.status) } },
       ),
     }.freeze
+    AGGREGATES = [:count, :sum, :average].freeze
 
     def self.validate_options!(options)
       super
       aggregate = options.fetch(:aggregate, :count)
-      return if [:count, :sum].include?(aggregate)
+      return if AGGREGATES.include?(aggregate)
 
-      raise ArgumentError, unknown_option_message(:aggregate, aggregate, [:count, :sum])
+      raise ArgumentError, unknown_option_message(:aggregate, aggregate, AGGREGATES)
     end
 
     def total = value_of(rows)
@@ -94,7 +95,11 @@ module FakeProduct
     def rows = apply_filters(FakeProduct.facts_for(shop, period_range))
 
     def value_of(rows)
-      options.fetch(:aggregate, :count) == :sum ? rows.sum(&:amount) : rows.size
+      case options.fetch(:aggregate, :count)
+      when :sum then rows.sum(&:amount)
+      when :average then PostcoAnalytics::Fraction.new(numerator: rows.sum(&:amount), denominator: rows.size)
+      else rows.size
+      end
     end
   end
 
@@ -159,6 +164,12 @@ module FakeProduct
       dimensions: ["country", "shop_currency"],
       reader: Facts.with(aggregate: :sum, accepted_filters: ["country"]),
       additive: true,
+    ),
+    "fake.average_order" => definition(
+      title: "Average order",
+      unit: "minor_currency_units",
+      dimensions: ["country"],
+      reader: Facts.with(aggregate: :average, accepted_filters: ["country"]),
     ),
     "fake.return_rate" => definition(
       title: "Return rate",

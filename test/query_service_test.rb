@@ -163,4 +163,26 @@ class QueryServiceTest < Minitest::Test
 
     assert_equal([{ period: "2026-06-01", value: 5000, formatted: "50.00%", currency: nil, exponent: 4 }], series)
   end
+
+  def test_an_average_divides_the_summed_parts_of_each_bucket
+    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), amount: 1_000)
+    FakeProduct.record(shop: shop, at: at("2026-06-10 11:00"), amount: 2_000)
+    FakeProduct.record(shop: shop, at: at("2026-06-20 10:00"), amount: 6_000)
+
+    total = query("fake.average_order")
+    series = query("fake.average_order", grain: "month")[:data][:series]
+
+    assert_equal(3_000, total[:data][:total][:value])
+    assert_equal("MYR", total[:meta][:currency])
+    assert_equal([3_000], series.map { |point| point[:value] })
+  end
+
+  def test_an_average_series_leaves_quiet_days_empty
+    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), amount: 1_000)
+
+    series = query("fake.average_order", grain: "day")[:data][:series]
+
+    assert_equal(1_000, series.find { |point| point[:period] == "2026-06-10" }[:value])
+    assert_equal(0, series.find { |point| point[:period] == "2026-06-11" }[:value])
+  end
 end

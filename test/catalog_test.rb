@@ -91,7 +91,7 @@ class CatalogTest < Minitest::Test
   end
 
   def test_refuses_an_option_a_reader_family_does_not_know
-    assert_raises(ArgumentError) { FakeProduct::Facts.with(aggregate: :average) }
+    assert_raises(ArgumentError) { FakeProduct::Facts.with(aggregate: :median) }
   end
 
   def test_refuses_a_dimension_its_reader_cannot_break_down_by

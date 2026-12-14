@@ -33,6 +33,9 @@ define `daily` (`{ Date => value }`), and get `series` for day, week and month.
 
 A ratio metric (`unit: "ratio"`) returns `PostcoAnalytics::Fraction.new(numerator:, denominator:)`;
 the gem divides once and reports ten-thousandths (`exponent: 4`). Ratios cannot offer `compare`.
+An average amount of money (revenue per order) is a money metric whose reader returns a
+`Fraction` of money over a count; the gem divides once into whole minor units, rounding half to
+even. Return the two parts, not a divided amount, so weeks, months and totals divide the sums.
 
 ## Catalog
 

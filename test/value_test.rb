@@ -64,4 +64,23 @@ class ValueTest < Minitest::Test
 
     assert_equal(Fraction.new(numerator: 4, denominator: 8), sum)
   end
+
+  def test_an_average_amount_of_money_is_divided_once_into_whole_minor_units
+    assert_equal(
+      { value: 333, formatted: Money.new(333, "MYR").format, currency: "MYR", exponent: 2 },
+      Value.encode(Fraction.new(numerator: 1_000, denominator: 3), unit: "minor_currency_units", currency: "MYR"),
+    )
+  end
+
+  def test_an_average_amount_of_money_rounds_half_to_even
+    assert_equal(2, Value.integer(Fraction.new(numerator: 5, denominator: 2), unit: "minor_currency_units"))
+    assert_equal(4, Value.integer(Fraction.new(numerator: 7, denominator: 2), unit: "minor_currency_units"))
+  end
+
+  def test_an_average_over_nothing_is_zero_and_empty
+    fraction = Fraction.new(numerator: 0, denominator: 0)
+
+    assert_equal(0, Value.encode(fraction, unit: "minor_currency_units", currency: "MYR")[:value])
+    assert(Value.empty?(fraction))
+  end
 end

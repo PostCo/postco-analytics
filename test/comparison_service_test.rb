@@ -169,4 +169,26 @@ class ComparisonServiceTest < Minitest::Test
 
     assert_equal("Metric 'fake.return_rate' cannot be compared across periods.", error.message)
   end
+
+  def test_compares_two_averages_as_an_amount_of_money
+    FakeProduct.record(shop: shop, at: at("2026-05-10 10:00"), amount: 1_000)
+    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), amount: 3_000)
+    result = compare("fake.average_order", period_a: may, period_b: june)
+
+    assert_equal(1_000, result[:data][:period_a][:value])
+    assert_equal(3_000, result[:data][:period_b][:value])
+    assert_equal(2_000, result[:data][:absolute_change][:value])
+    assert_equal("MYR", result[:data][:absolute_change][:currency])
+  end
+
+  def test_a_grouped_average_total_divides_the_summed_parts_not_the_group_averages
+    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), country: "MY", amount: 1_000)
+    FakeProduct.record(shop: shop, at: at("2026-06-11 10:00"), country: "MY", amount: 1_000)
+    FakeProduct.record(shop: shop, at: at("2026-06-12 10:00"), country: "MY", amount: 1_000)
+    FakeProduct.record(shop: shop, at: at("2026-06-13 10:00"), country: "SG", amount: 5_000)
+    result = compare("fake.average_order", period_a: may, period_b: june, dimension: "country")
+
+    assert_equal(2_000, result[:data][:period_b][:value])
+    assert_equal([["SG", 5_000], ["MY", 1_000]], result[:data][:groups].map { |group| [group[:group], group[:period_b][:value]] })
+  end
 end

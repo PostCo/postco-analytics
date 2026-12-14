@@ -85,12 +85,15 @@ module PostcoAnalytics
     # Opt-in series for a reader that defines `daily`: { Date => value } per shop-local day.
     module DailyRollup
       def series
+        days = daily
+        fractions = metric.ratio? || days.each_value.any?(Fraction)
+
         Rollup.series(
-          daily,
+          days,
           time_range: time_range,
           grain: grain,
           week_start: metric.catalog.week_start,
-          zero: metric.ratio? ? Fraction.zero : 0,
+          zero: fractions ? Fraction.zero : 0,
         )
       end
 

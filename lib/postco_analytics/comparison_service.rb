@@ -41,8 +41,10 @@ module PostcoAnalytics
     attr_reader :shop, :metric, :period_a, :period_b, :dimension, :filters
 
     def total_comparison
-      a = query_for(period_a).total.to_i
-      b = query_for(period_b).total.to_i
+      raw_a = query_for(period_a).total
+      raw_b = query_for(period_b).total
+      a = integer(raw_a)
+      b = integer(raw_b)
 
       {
         data: {
@@ -53,7 +55,7 @@ module PostcoAnalytics
         },
         meta: envelope(
           row_count: 1,
-          empty_reason: data_window.empty_reason(a.zero? && b.zero?, period_a, period_b),
+          empty_reason: data_window.empty_reason(Value.empty?(raw_a) && Value.empty?(raw_b), period_a, period_b),
         ).to_h,
       }
     end
@@ -64,24 +66,27 @@ module PostcoAnalytics
       labels = (groups_a.keys | groups_b.keys)
 
       # Ranked by the later period.
-      ranked = labels.sort_by { |label| [-groups_b.fetch(label, 0), -groups_a.fetch(label, 0), label] }
+      ranked = labels.sort_by do |label|
+        [-integer(groups_b.fetch(label, 0)), -integer(groups_a.fetch(label, 0)), label]
+      end
       shown = ranked.first(resolved_limit)
 
       groups = shown.map do |label|
         a = groups_a.fetch(label, 0)
         b = groups_b.fetch(label, 0)
-        { group: label, period_a: value(a), period_b: value(b), **change(a, b) }
+        { group: label, period_a: value(a), period_b: value(b), **change(integer(a), integer(b)) }
       end
 
-      totals_a = groups_a.values.sum
-      totals_b = groups_b.values.sum
+      # Raw amounts are added, so an average's total divides the summed parts, not the averages.
+      totals_a = groups_a.values.reduce(:+) || 0
+      totals_b = groups_b.values.reduce(:+) || 0
 
       {
         data: {
           dimension: dimension,
           period_a: side(period_a, totals_a),
           period_b: side(period_b, totals_b),
-          **change(totals_a, totals_b),
+          **change(integer(totals_a), integer(totals_b)),
           groups: groups,
           comparability_note: comparability_note,
         },
@@ -96,7 +101,11 @@ module PostcoAnalytics
     def grouped(period)
       query_for(period)
         .breakdown(dimension: dimension, limit: Limits::MAX_BREAKDOWN_GROUPS)[:groups]
-        .to_h { |group| [group[:group], group[:amount].to_i] }
+        .to_h { |group| [group[:group], group[:amount]] }
+    end
+
+    def integer(amount)
+      Value.integer(amount, unit: metric.unit)
     end
 
     def query_for(period)

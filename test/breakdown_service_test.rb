@@ -116,4 +116,12 @@ class BreakdownServiceTest < Minitest::Test
 
     assert_equal([["SG", 10_000, "100.00%"], ["MY", 2_500, "25.00%"]], groups.map { |group| group.values_at(:group, :value, :formatted) })
   end
+
+  def test_ranks_average_groups_by_their_divided_amount
+    record("MY", count: 3, amount: 1_000)
+    record("SG", amount: 2_000)
+    groups = breakdown("fake.average_order", dimension: "country")[:data][:groups]
+
+    assert_equal([["SG", 2_000], ["MY", 1_000]], groups.map { |group| group.values_at(:group, :value) })
+  end
 end
