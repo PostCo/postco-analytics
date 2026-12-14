@@ -78,6 +78,34 @@ class ReaderContractCatchesTest < Minitest::Test
     assert_match(/fake.average_order: the day series does not add up to the total/, result.failures.first.message)
   end
 
+  # Divides each day itself, so the rollup adds averages together.
+  class DividedDays < FakeProduct::Facts
+    def daily
+      super.transform_values { |fraction| PostcoAnalytics::Value.integer(fraction, unit: metric.unit) }
+    end
+  end
+
+  class DividedAverage < ReaderContractTest
+    def reader_contract_catalog
+      @reader_contract_catalog ||= FakeProduct.catalog(
+        definitions: {
+          "fake.average_order" => FakeProduct.definition(
+            unit: "minor_currency_units", operations: [:query], reader: DividedDays.with(aggregate: :average),
+          ),
+        },
+      )
+    end
+  end
+
+  Minitest::Runnable.runnables.delete(DividedAverage)
+
+  def test_an_average_divided_per_day_fails_the_month_check
+    result = DividedAverage.new("test_reader_contract_month_bucket_matches_the_total_within_one_month").run
+
+    refute(result.passed?)
+    assert_match(/fake.average_order: the month bucket differs from the total/, result.failures.first.message)
+  end
+
   def test_the_same_reader_still_passes_the_checks_it_does_not_break
     result = BrokenProduct.new("test_reader_contract_refuses_an_unknown_filter").run
 

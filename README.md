@@ -88,6 +88,10 @@ class AnalyticsReaderContractTest < ActiveSupport::TestCase
 end
 ```
 
+It checks that days are cut at the shop's local midnight, that a month bucket matches the
+total over the same days (so an average is not added up day by day), that an additive
+metric's series adds up to its total, and that declared dimensions and filters work.
+
 ## Development
 
 ```sh

@@ -199,4 +199,15 @@ class ComparisonServiceTest < Minitest::Test
 
     assert_equal(2, result[:data][:period_b][:value])
   end
+
+  # As Tapir does for any zero base: the absolute change is shown, the relative change is not.
+  def test_an_average_compared_with_a_period_without_orders_changes_from_zero
+    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), amount: 3_000)
+    result = compare("fake.average_order", period_a: may, period_b: june)
+
+    assert_equal(0, result[:data][:period_a][:value])
+    assert_equal(3_000, result[:data][:absolute_change][:value])
+    assert(result[:data].key?(:relative_change))
+    assert_nil(result[:data][:relative_change])
+  end
 end

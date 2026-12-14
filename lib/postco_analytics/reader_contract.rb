@@ -31,6 +31,27 @@ module PostcoAnalytics
       end
     end
 
+    # Holds for sums and averages alike: a month bucket is worked out from its parts, the same
+    # way as the total, so adding up already-divided daily averages fails here.
+    def test_reader_contract_month_bucket_matches_the_total_within_one_month
+      contract_metrics.select { |metric| metric.supports_grain?("month") }.each do |metric|
+        shop = reader_contract_shop(time_zone: ZONES.first)
+        [DAY - 3, DAY].each { |day| reader_contract_seed(metric, shop, at: local_noon(day, ZONES.first)) }
+        range = contract_range(DAY - 5, DAY, ZONES.first)
+
+        total = contract_query(metric, shop, range).total
+        buckets = contract_query(metric, shop, range, grain: "month").series
+
+        refute(Value.empty?(total), "#{metric.key}: the seeded facts gave an empty total")
+        assert_equal(1, buckets.size, "#{metric.key}: a range inside one month gave #{buckets.size} month buckets")
+        assert_equal(
+          Value.integer(total, unit: metric.unit),
+          Value.integer(buckets.first[:amount], unit: metric.unit),
+          "#{metric.key}: the month bucket differs from the total over the same days",
+        )
+      end
+    end
+
     def test_reader_contract_accepts_every_declared_dimension
       contract_metrics.select { |metric| metric.supports?(:breakdown) }.each do |metric|
         shop = reader_contract_shop(time_zone: ZONES.first)
