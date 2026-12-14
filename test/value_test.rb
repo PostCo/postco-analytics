@@ -83,4 +83,16 @@ class ValueTest < Minitest::Test
     assert_equal(0, Value.encode(fraction, unit: "minor_currency_units", currency: "MYR")[:value])
     assert(Value.empty?(fraction))
   end
+
+  def test_a_count_metric_must_not_return_even_an_empty_fraction
+    assert_raises(ArgumentError) { Value.encode(Fraction.zero, unit: "count") }
+  end
+
+  def test_a_ratio_rounds_a_half_up
+    assert_equal(1, Value.integer(Fraction.new(numerator: 1, denominator: 20_000), unit: "ratio"))
+  end
+
+  def test_a_fraction_refuses_to_add_an_integer
+    assert_raises(TypeError) { Fraction.new(numerator: 900, denominator: 3) + 100 }
+  end
 end

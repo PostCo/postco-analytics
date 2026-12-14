@@ -66,7 +66,7 @@ module PostcoAnalytics
     end
 
     def merge_series(first, second)
-      first.merge(second) { |_period, a, b| a.to_i + b.to_i }
+      first.merge(second) { |_period, a, b| a.is_a?(Fraction) ? a + b : a.to_i + b.to_i }
     end
 
     def filter_values(key)
@@ -85,15 +85,12 @@ module PostcoAnalytics
     # Opt-in series for a reader that defines `daily`: { Date => value } per shop-local day.
     module DailyRollup
       def series
-        days = daily
-        fractions = metric.ratio? || days.each_value.any?(Fraction)
-
         Rollup.series(
-          days,
+          daily,
           time_range: time_range,
           grain: grain,
           week_start: metric.catalog.week_start,
-          zero: fractions ? Fraction.zero : 0,
+          zero: metric.ratio? ? Fraction.zero : 0,
         )
       end
 

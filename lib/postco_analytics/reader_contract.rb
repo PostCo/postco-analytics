@@ -19,11 +19,12 @@ module PostcoAnalytics
         shop = reader_contract_shop(time_zone: ZONES.first)
         [DAY - 20, DAY - 3, DAY].each { |day| reader_contract_seed(metric, shop, at: local_noon(day, ZONES.first)) }
         range = contract_range(DAY - 27, DAY, ZONES.first)
-        total = contract_query(metric, shop, range).total.to_i
+        total = Value.integer(contract_query(metric, shop, range).total, unit: metric.unit)
 
         refute_equal(0, total, "#{metric.key}: the seeded facts gave a zero total")
         (metric.grains - ["total"]).each do |grain|
-          sum = contract_query(metric, shop, range, grain: grain).series.sum { |point| point[:amount].to_i }
+          series = contract_query(metric, shop, range, grain: grain).series
+          sum = series.sum { |point| Value.integer(point[:amount], unit: metric.unit) }
 
           assert_equal(total, sum, "#{metric.key}: the #{grain} series does not add up to the total")
         end

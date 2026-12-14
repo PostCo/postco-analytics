@@ -8,17 +8,18 @@ module PostcoAnalytics
 
     # @param daily [Hash{Date => Integer, Fraction}] one value per shop-local day
     # @return [Hash{Date => Integer, Fraction}] the first day of each bucket, in order
+    # @param zero [Integer, Fraction] the value of a bucket with no days in it
     def series(daily, time_range:, grain:, week_start:, zero: 0)
-      buckets = bucket_starts(time_range, grain, week_start).index_with(zero)
+      sums = {}
 
       daily.each do |date, amount|
         next unless date.between?(time_range.start_date, time_range.end_date)
 
         key = bucket(date, grain, week_start)
-        buckets[key] += amount
+        sums[key] = sums.key?(key) ? sums[key] + amount : amount
       end
 
-      buckets
+      bucket_starts(time_range, grain, week_start).index_with { |start| sums.fetch(start, zero) }
     end
 
     def bucket(date, grain, week_start)

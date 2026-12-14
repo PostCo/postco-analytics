@@ -191,4 +191,12 @@ class ComparisonServiceTest < Minitest::Test
     assert_equal(2_000, result[:data][:period_b][:value])
     assert_equal([["SG", 5_000], ["MY", 1_000]], result[:data][:groups].map { |group| [group[:group], group[:period_b][:value]] })
   end
+
+  def test_a_grouped_total_adds_each_group_as_a_whole_number_as_tapir_did
+    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), country: "MY", amount: BigDecimal("1.5"))
+    FakeProduct.record(shop: shop, at: at("2026-06-11 10:00"), country: "SG", amount: BigDecimal("1.5"))
+    result = compare("fake.revenue", period_a: may, period_b: june, dimension: "country")
+
+    assert_equal(2, result[:data][:period_b][:value])
+  end
 end

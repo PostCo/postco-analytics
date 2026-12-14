@@ -56,4 +56,22 @@ class RollupTest < Minitest::Test
   def test_refuses_a_grain_it_cannot_bucket
     assert_raises(ArgumentError) { Rollup.series({}, time_range: range("2026-06-01", "2026-06-01"), grain: "total", week_start: :sunday) }
   end
+
+  def test_fills_buckets_with_no_days_with_the_zero_given
+    fraction = PostcoAnalytics::Fraction
+    daily = { Date.new(2026, 6, 1) => fraction.new(numerator: 1, denominator: 4) }
+
+    series = Rollup.series(daily, time_range: range("2026-06-01", "2026-06-02"), grain: "day", week_start: :sunday, zero: fraction.zero)
+
+    assert_equal(fraction.zero, series[Date.new(2026, 6, 2)])
+  end
+
+  def test_refuses_a_day_mixing_a_plain_number_into_fractions
+    fraction = PostcoAnalytics::Fraction
+    daily = { Date.new(2026, 6, 1) => fraction.new(numerator: 1, denominator: 4), Date.new(2026, 6, 2) => 0 }
+
+    assert_raises(TypeError) do
+      Rollup.series(daily, time_range: range("2026-06-01", "2026-06-02"), grain: "month", week_start: :sunday)
+    end
+  end
 end

@@ -77,7 +77,7 @@ module PostcoAnalytics
         { group: label, period_a: value(a), period_b: value(b), **change(integer(a), integer(b)) }
       end
 
-      # Raw amounts are added, so an average's total divides the summed parts, not the averages.
+      # An average's total divides the summed parts of the groups shown, not their averages.
       totals_a = groups_a.values.reduce(:+) || 0
       totals_b = groups_b.values.reduce(:+) || 0
 
@@ -101,11 +101,17 @@ module PostcoAnalytics
     def grouped(period)
       query_for(period)
         .breakdown(dimension: dimension, limit: Limits::MAX_BREAKDOWN_GROUPS)[:groups]
-        .to_h { |group| [group[:group], group[:amount]] }
+        .to_h { |group| [group[:group], whole_unless_fraction(group[:amount])] }
     end
 
     def integer(amount)
       Value.integer(amount, unit: metric.unit)
+    end
+
+    # As Tapir did: each group becomes a whole number before groups are added. A Fraction keeps
+    # its parts so a total divides the summed parts.
+    def whole_unless_fraction(amount)
+      amount.is_a?(Fraction) ? amount : amount.to_i
     end
 
     def query_for(period)

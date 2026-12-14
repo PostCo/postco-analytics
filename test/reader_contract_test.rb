@@ -56,6 +56,28 @@ class ReaderContractCatchesTest < Minitest::Test
     assert_match(/fake.orders in Asia\/Kuala_Lumpur/, result.failures.first.message)
   end
 
+  class AdditiveAverage < ReaderContractTest
+    def reader_contract_catalog
+      @reader_contract_catalog ||= FakeProduct.catalog(
+        definitions: {
+          "fake.average_order" => FakeProduct.definition(
+            unit: "minor_currency_units", operations: [:query], additive: true,
+            reader: FakeProduct::Facts.with(aggregate: :average),
+          ),
+        },
+      )
+    end
+  end
+
+  Minitest::Runnable.runnables.delete(AdditiveAverage)
+
+  def test_an_average_marked_additive_fails_the_sum_check
+    result = AdditiveAverage.new("test_reader_contract_series_adds_up_to_the_total_for_an_additive_metric").run
+
+    refute(result.passed?)
+    assert_match(/fake.average_order: the day series does not add up to the total/, result.failures.first.message)
+  end
+
   def test_the_same_reader_still_passes_the_checks_it_does_not_break
     result = BrokenProduct.new("test_reader_contract_refuses_an_unknown_filter").run
 

@@ -180,9 +180,19 @@ class QueryServiceTest < Minitest::Test
   def test_an_average_series_leaves_quiet_days_empty
     FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), amount: 1_000)
 
-    series = query("fake.average_order", grain: "day")[:data][:series]
+    result = query("fake.average_order", grain: "day")
+    series = result[:data][:series]
 
     assert_equal(1_000, series.find { |point| point[:period] == "2026-06-10" }[:value])
     assert_equal(0, series.find { |point| point[:period] == "2026-06-11" }[:value])
+    assert_nil(result[:meta][:empty_reason])
+  end
+
+  def test_an_average_series_over_a_quiet_range_is_empty
+    FakeProduct.record(shop: shop, at: at("2026-05-20 10:00"))
+    result = query("fake.average_order", grain: "week")
+
+    assert(result[:data][:series].all? { |point| point[:value].zero? })
+    assert_equal("no_data", result[:meta][:empty_reason])
   end
 end
