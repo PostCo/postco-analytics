@@ -1,0 +1,67 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class ValueTest < Minitest::Test
+  Value = PostcoAnalytics::Value
+  Fraction = PostcoAnalytics::Fraction
+
+  def test_a_count_is_an_integer_and_a_delimited_string
+    assert_equal(
+      { value: 12_345, formatted: "12,345", currency: nil, exponent: nil },
+      Value.encode(12_345, unit: "count"),
+    )
+  end
+
+  def test_money_carries_its_currency_and_exponent
+    assert_equal(
+      { value: 10_000, formatted: Money.new(10_000, "MYR").format, currency: "MYR", exponent: 2 },
+      Value.encode(10_000, unit: "minor_currency_units", currency: "myr"),
+    )
+  end
+
+  def test_a_zero_decimal_currency_reports_exponent_zero
+    assert_equal(0, Value.encode(500, unit: "minor_currency_units", currency: "JPY")[:exponent])
+  end
+
+  def test_negative_money_keeps_the_products_format
+    assert_equal(Money.new(-300, "USD").format, Value.encode(-300, unit: "minor_currency_units", currency: "USD")[:formatted])
+  end
+
+  def test_a_ratio_is_divided_once_into_ten_thousandths
+    assert_equal(
+      { value: 1234, formatted: "12.34%", currency: nil, exponent: 4 },
+      Value.encode(Fraction.new(numerator: 1234, denominator: 10_000), unit: "ratio"),
+    )
+  end
+
+  def test_a_ratio_rounds_to_the_nearest_ten_thousandth
+    assert_equal(3333, Value.encode(Fraction.new(numerator: 1, denominator: 3), unit: "ratio")[:value])
+    assert_equal(6667, Value.encode(Fraction.new(numerator: 2, denominator: 3), unit: "ratio")[:value])
+  end
+
+  def test_a_ratio_over_nothing_is_zero_and_empty
+    fraction = Fraction.new(numerator: 0, denominator: 0)
+
+    assert_equal(0, Value.encode(fraction, unit: "ratio")[:value])
+    assert(Value.empty?(fraction))
+  end
+
+  def test_a_zero_ratio_over_something_is_not_empty
+    refute(Value.empty?(Fraction.new(numerator: 0, denominator: 40)))
+  end
+
+  def test_a_ratio_metric_must_return_a_fraction
+    assert_raises(ArgumentError) { Value.encode(12, unit: "ratio") }
+  end
+
+  def test_a_count_metric_must_not_return_a_fraction
+    assert_raises(ArgumentError) { Value.encode(Fraction.new(numerator: 1, denominator: 2), unit: "count") }
+  end
+
+  def test_fractions_add_their_parts
+    sum = Fraction.new(numerator: 1, denominator: 4) + Fraction.new(numerator: 3, denominator: 4)
+
+    assert_equal(Fraction.new(numerator: 4, denominator: 8), sum)
+  end
+end

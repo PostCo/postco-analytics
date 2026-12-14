@@ -1,0 +1,172 @@
+# frozen_string_literal: true
+
+module PostcoAnalytics
+  # One entry in a product's metric catalog. Built by Catalog, which it reads its shared
+  # settings back from.
+  class Metric
+    AGGREGATE_OPERATIONS = [:query, :breakdown, :compare].freeze
+
+    # The catalogue listing carries these, under the same keys and shapes describe_metric uses.
+    SUMMARY_KEYS = [
+      :key,
+      :summary,
+      :unit,
+      :class,
+      :grains,
+      :dimensions,
+      :sensitive_dimensions,
+      :filters,
+      :operations,
+      :freshness,
+    ].freeze
+
+    attr_reader :key,
+      :catalog,
+      :title,
+      :summary,
+      :description,
+      :includes,
+      :excludes,
+      :unit,
+      :data_class,
+      :grains,
+      :dimensions,
+      :filters,
+      :operations,
+      :reader
+
+    def initialize(
+      key:,
+      catalog:,
+      title:,
+      summary:,
+      description:,
+      includes:,
+      excludes:,
+      unit:,
+      data_class:,
+      dimensions:,
+      grains:,
+      operations:,
+      reader: nil,
+      additive: false
+    )
+      @key = key
+      @catalog = catalog
+      @title = title
+      @summary = summary
+      @description = description
+      @includes = includes
+      @excludes = excludes
+      @unit = unit
+      @data_class = data_class
+      @grains = grains
+      @dimensions = dimensions
+      @operations = operations
+      @reader = reader
+      @additive = additive
+      # The reader family knows how to apply a filter; the metric declares which it accepts.
+      @filters = reader&.accepted_filters || []
+
+      validate_definition!
+    end
+
+    def money? = unit == "minor_currency_units"
+    def ratio? = unit == "ratio"
+
+    # Whether a day-grain series adds up to the total. Read only by the reader contract tests.
+    def additive? = @additive
+
+    def freshness_basis
+      reader&.freshness_basis || Freshness::LIVE
+    end
+
+    def available_operations
+      operations & catalog.implemented_operations
+    end
+
+    def unavailable_operations
+      operations - catalog.implemented_operations
+    end
+
+    def supports?(operation)
+      available_operations.include?(operation)
+    end
+
+    # The raising twin of #supports?. `refusal` completes "Metric 'x' …".
+    def supports!(operation, refusal)
+      return if supports?(operation)
+
+      if unavailable_operations.any?
+        raise InvalidArgumentError,
+          "Metric '#{key}' is defined for #{unavailable_operations.map(&:to_s).join(", ")}, " \
+            "which this API does not serve yet. No operation currently returns it."
+      end
+
+      raise InvalidArgumentError, "Metric '#{key}' #{refusal}"
+    end
+
+    def supports_grain?(grain)
+      grains.include?(grain)
+    end
+
+    # What describe_metric answers. The listing is sliced out of this, so a field both carry reads the same.
+    def to_description(shop:)
+      {
+        key: key,
+        title: title,
+        summary: summary,
+        description: description,
+        includes: includes,
+        excludes: excludes,
+        time_basis: catalog.time_basis_for(shop),
+        unit: unit,
+        currency: money? ? catalog.currency_for(shop) : nil,
+        class: data_class,
+        grains: grains,
+        dimensions: dimensions,
+        sensitive_dimensions: sensitive_dimensions,
+        filters: filters,
+        operations: available_operations.map(&:to_s),
+        unavailable_operations: unavailable_operations.map(&:to_s),
+        definition_version: catalog.definition_version,
+        freshness: freshness,
+      }
+    end
+
+    # What list_metrics answers.
+    def to_summary(shop:)
+      to_description(shop: shop).slice(*SUMMARY_KEYS)
+    end
+
+    def sensitive_dimensions
+      dimensions & catalog.sensitive_dimensions
+    end
+
+    def freshness
+      { basis: freshness_basis, **catalog.staleness(freshness_basis) }
+    end
+
+    private
+
+    def validate_definition!
+      unless Value::UNITS.include?(unit)
+        raise ArgumentError, "#{key}: unknown unit #{unit.inspect} — known units are #{Value::UNITS.join(", ")}"
+      end
+
+      if (operations & AGGREGATE_OPERATIONS).any? && reader.nil?
+        raise ArgumentError, "#{key}: #{(operations & AGGREGATE_OPERATIONS).join(", ")} need a reader"
+      end
+
+      unknown = reader ? dimensions - reader.supported_dimensions : []
+      if unknown.any?
+        raise ArgumentError, "#{key}: its reader cannot break down by #{unknown.join(", ")}"
+      end
+
+      return unless ratio?
+
+      raise ArgumentError, "#{key}: a ratio cannot be compared across periods; drop :compare" if operations.include?(:compare)
+      raise ArgumentError, "#{key}: a ratio is not additive" if additive?
+    end
+  end
+end

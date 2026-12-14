@@ -1,0 +1,172 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class ComparisonServiceTest < Minitest::Test
+  include FakeProductTest
+
+  def compare(key, period_a:, period_b:, **options)
+    PostcoAnalytics::ComparisonService.new(
+      shop: shop, metric: metric(key), period_a: period_a, period_b: period_b, correlation_id: "req-1", **options,
+    ).call
+  end
+
+  def may = range("2026-05-01", "2026-05-31")
+
+  def seed
+    FakeProduct.record(shop: shop, at: at("2026-04-02 10:00"))
+    FakeProduct.record(shop: shop, at: at("2026-06-05 10:00"), country: "MY", amount: 10_000)
+    FakeProduct.record(shop: shop, at: at("2026-06-25 10:00"), country: "SG", amount: 10_000)
+  end
+
+  def test_returns_both_periods_side_by_side_with_the_difference
+    seed
+    travel_to(Time.utc(2026, 8, 1)) do
+      result = compare("fake.orders", period_a: may, period_b: june)
+
+      assert_equal({ range: { start: "2026-05-01", end: "2026-05-31" }, value: 0, formatted: "0", currency: nil, exponent: nil }, result[:data][:period_a])
+      assert_equal(2, result[:data][:period_b][:value])
+      assert_equal({ value: 2, formatted: "2", currency: nil, exponent: nil }, result[:data][:absolute_change])
+      assert_equal(
+        { period_a: { start: "2026-05-01", end: "2026-05-31" }, period_b: { start: "2026-06-01", end: "2026-06-30" } },
+        result[:meta][:effective_range],
+      )
+    end
+  end
+
+  def test_reports_relative_change_as_a_ratio_and_a_formatted_percentage
+    seed
+    result = compare("fake.orders", period_a: june, period_b: range("2026-06-01", "2026-06-11"))
+
+    assert_equal(-0.5, result[:data][:relative_change])
+    assert_equal("-50.0%", result[:data][:relative_change_formatted])
+  end
+
+  def test_returns_a_null_relative_change_when_the_earlier_period_is_zero
+    seed
+    result = compare("fake.orders", period_a: may, period_b: june)
+
+    assert_nil(result[:data][:relative_change])
+    assert_nil(result[:data][:relative_change_formatted])
+  end
+
+  # Tapir divides by the signed base: from -100 to +100 reads as -200%.
+  def test_keeps_the_signed_base_when_the_earlier_period_is_negative
+    FakeProduct.record(shop: shop, at: at("2026-05-10 10:00"), amount: -100)
+    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), amount: 100)
+    result = compare("fake.revenue", period_a: may, period_b: june)
+
+    assert_equal(-2.0, result[:data][:relative_change])
+    assert_equal("-200.0%", result[:data][:relative_change_formatted])
+  end
+
+  def test_formats_a_negative_money_change_in_the_shops_currency
+    seed
+    result = compare("fake.revenue", period_a: june, period_b: range("2026-07-01", "2026-07-30"))
+
+    assert_equal(-20_000, result[:data][:absolute_change][:value])
+    assert_equal(Money.new(-20_000, "MYR").format, result[:data][:absolute_change][:formatted])
+  end
+
+  def test_is_silent_when_the_comparison_is_clean
+    seed
+    travel_to(Time.utc(2026, 8, 1)) do
+      result = compare("fake.orders", period_a: range("2026-06-11", "2026-06-20"), period_b: range("2026-06-21", "2026-06-30"))
+
+      assert(result[:data].key?(:comparability_note))
+      assert_nil(result[:data][:comparability_note])
+    end
+  end
+
+  def test_flags_periods_of_unequal_length
+    seed
+    travel_to(Time.utc(2026, 8, 1)) do
+      note = compare("fake.orders", period_a: may, period_b: june)[:data][:comparability_note]
+
+      assert_equal("The periods are of unequal length: A covers 31 days, B covers 30 days.", note)
+    end
+  end
+
+  def test_flags_a_calendar_period_that_has_not_finished
+    seed
+    travel_to(ActiveSupport::TimeZone[FakeProductTest::ZONE].parse("2026-06-15 12:00")) do
+      this_month = PostcoAnalytics::TimeRange.resolve(time_zone: FakeProductTest::ZONE, relative_range: "this_month")
+      note = compare("fake.orders", period_a: range("2026-05-01", "2026-05-15"), period_b: this_month)[:data][:comparability_note]
+
+      assert_equal("Period B is incomplete: 15 of 30 days have elapsed.", note)
+    end
+  end
+
+  def test_says_a_period_ending_today_may_still_be_incomplete
+    seed
+    travel_to(ActiveSupport::TimeZone[FakeProductTest::ZONE].parse("2026-06-30 12:00")) do
+      note = compare("fake.orders", period_a: range("2026-05-01", "2026-05-30"), period_b: june)[:data][:comparability_note]
+
+      assert_equal("Period B runs to today and may be incomplete.", note)
+    end
+  end
+
+  def test_flags_a_period_that_starts_before_the_shops_first_data
+    seed
+    travel_to(Time.utc(2026, 8, 1)) do
+      note = compare("fake.orders", period_a: range("2026-03-01", "2026-03-31"), period_b: range("2026-05-01", "2026-05-31"))[:data][:comparability_note]
+
+      assert_equal(
+        "Period A starts before this retailer's first order on 2026-04-02, so it covers time with no data.",
+        note,
+      )
+    end
+  end
+
+  def test_refuses_a_pair_given_later_period_first
+    error = assert_raises(PostcoAnalytics::InvalidArgumentError) { compare("fake.orders", period_a: june, period_b: may) }
+
+    assert_match(/period_a starts 2026-06-01 and period_b starts 2026-05-01; swap them./, error.message)
+  end
+
+  def test_compares_group_by_group_ranked_by_the_later_period
+    seed
+    FakeProduct.record(shop: shop, at: at("2026-05-10 10:00"), country: "TH")
+    result = compare("fake.orders", period_a: may, period_b: june, dimension: "country")
+
+    assert_equal(["MY", "SG", "TH"], result[:data][:groups].map { |group| group[:group] })
+    assert_equal({ value: -1, formatted: "-1", currency: nil, exponent: nil }, result[:data][:groups].last[:absolute_change])
+    assert_equal(1, result[:data][:period_a][:value])
+    assert_equal(2, result[:data][:period_b][:value])
+    assert_equal("country", result[:data][:dimension])
+  end
+
+  def test_truncates_groups_to_the_limit
+    seed
+    result = compare("fake.orders", period_a: may, period_b: june, dimension: "country", limit: 1)
+
+    assert_equal(1, result[:data][:groups].size)
+    assert(result[:meta][:truncated])
+  end
+
+  def test_refuses_a_shop_currency_split
+    error = assert_raises(PostcoAnalytics::DimensionNotAllowedError) do
+      compare("fake.revenue", period_a: may, period_b: june, dimension: "shop_currency")
+    end
+
+    assert_match(/Comparing periods split by 'shop_currency' is not meaningful/, error.message)
+  end
+
+  def test_refuses_two_periods_in_different_currencies
+    FakeProduct.record(shop: shop, at: at("2026-05-10 10:00"), currency: "SGD")
+    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), currency: "MYR")
+
+    error = assert_raises(PostcoAnalytics::MixedCurrencyRangeError) { compare("fake.revenue", period_a: may, period_b: june) }
+    assert_equal(
+      "The two periods are in different shop currencies (MYR and SGD), so the change between them is not an " \
+        "amount of money. Compare periods that fall on the same side of the currency change.",
+      error.message,
+    )
+  end
+
+  def test_refuses_a_metric_not_offered_for_comparison
+    error = assert_raises(PostcoAnalytics::InvalidArgumentError) { compare("fake.return_rate", period_a: may, period_b: june) }
+
+    assert_equal("Metric 'fake.return_rate' cannot be compared across periods.", error.message)
+  end
+end
