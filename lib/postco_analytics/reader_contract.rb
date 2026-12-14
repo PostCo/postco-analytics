@@ -6,7 +6,8 @@ module PostcoAnalytics
   #
   #   reader_contract_catalog                     -> the product's Catalog
   #   reader_contract_shop(time_zone:)            -> a new shop in that zone
-  #   reader_contract_seed(metric, shop, at:)     -> record one fact the metric counts, at that time
+  #   reader_contract_seed(metric, shop, at:)     -> record one fact the metric counts, at that time,
+  #                                                  and run any rollup that has to see it
   #   reader_contract_filter_value(metric, key)   -> a value the filter accepts
   module ReaderContract
     ZONES = ["Asia/Kuala_Lumpur", "America/Los_Angeles"].freeze
