@@ -95,4 +95,18 @@ class ValueTest < Minitest::Test
   def test_a_fraction_refuses_to_add_an_integer
     assert_raises(TypeError) { Fraction.new(numerator: 900, denominator: 3) + 100 }
   end
+
+  def test_money_refuses_a_money_object
+    error = assert_raises(ArgumentError) { Value.encode(Money.new(1234, "MYR"), unit: "minor_currency_units", currency: "MYR") }
+
+    assert_match(/whole number of minor units/, error.message)
+  end
+
+  def test_money_refuses_a_fractional_amount
+    assert_raises(ArgumentError) { Value.integer(1666.67, unit: "minor_currency_units") }
+  end
+
+  def test_money_takes_a_whole_decimal_from_a_numeric_sum
+    assert_equal(1_200, Value.integer(BigDecimal("1200.0"), unit: "minor_currency_units"))
+  end
 end

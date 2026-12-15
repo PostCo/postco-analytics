@@ -56,16 +56,29 @@ module PostcoAnalytics
         "Query exceeded the #{Limits::MAX_EXECUTION_SECONDS} second limit. Narrow the range or use a coarser grain."
     end
 
+    RESERVED_ATTRIBUTES = [:group, :value, :formatted, :currency, :exponent].freeze
+
+    # Attributes sit beside the figure in a breakdown row, so they may not replace it.
+    def checked_attributes(extra)
+      clash = extra.keys.map(&:to_sym) & RESERVED_ATTRIBUTES
+      return extra if clash.empty?
+
+      raise ArgumentError,
+        "#{metric.key}: breakdown attributes #{clash.join(", ")} would replace the row's own fields; rename them"
+    end
+
     def rank(groups, limit, attributes = {})
       ranked = groups
         .reject { |label, _amount| label.blank? }
         .sort_by { |label, amount| [-Value.integer(amount, unit: metric.unit), label.to_s] }
 
+      attributes = (attributes || {}).transform_keys(&:to_s)
+
       {
         groups: ranked.first(limit).map do |label, amount|
           row = { group: label.to_s, amount: amount }
-          extra = attributes&.dig(label.to_s)
-          extra ? row.merge(attributes: extra) : row
+          extra = attributes[label.to_s]
+          extra ? row.merge(attributes: checked_attributes(extra)) : row
         end,
         total_groups: ranked.size,
       }

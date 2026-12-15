@@ -27,8 +27,11 @@ module PostcoAnalytics
     def integer(amount, unit:)
       return divide(amount, unit) if amount.is_a?(Fraction)
       raise ArgumentError, "a ratio must be a PostcoAnalytics::Fraction, got #{amount.inspect}" if unit == "ratio"
+      return amount if amount.is_a?(Integer)
+      return 0 if amount.nil?
+      return amount.to_i if amount.is_a?(Numeric) && amount == amount.to_i
 
-      amount.to_i
+      raise ArgumentError, whole_number_message(amount, unit)
     end
 
     # A Fraction is empty when it has nothing to divide by; a zero numerator is a real 0.
@@ -51,6 +54,13 @@ module PostcoAnalytics
         currency: money.currency.iso_code,
         exponent: money.currency.exponent.to_i,
       }
+    end
+
+    # A Money object or a fractional amount would otherwise be cut silently: Money#to_i is whole
+    # major units, so RM12.34 would read as 12 cents.
+    def whole_number_message(amount, unit)
+      what = unit == "minor_currency_units" ? "a whole number of minor units (cents)" : "a whole number"
+      "a #{unit} figure must be #{what} or a PostcoAnalytics::Fraction, got #{amount.inspect}"
     end
 
     def divide(fraction, unit)

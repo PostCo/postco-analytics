@@ -17,12 +17,23 @@ class ReaderContractTest < Minitest::Test
     FakeProduct::Shop.new(id: rand(1_000_000), time_zone: time_zone, currency: "MYR")
   end
 
-  def reader_contract_seed(_metric, shop, at:)
+  def reader_contract_seed(metric, shop, at:)
     FakeProduct.record(shop: shop, at: at, amount: 1_500, returned: true)
+
+    case metric.key
+    when "fake.revenue" then 1_500
+    when "fake.average_order" then PostcoAnalytics::Fraction.new(numerator: 1_500, denominator: 1)
+    when "fake.return_rate" then PostcoAnalytics::Fraction.new(numerator: 1, denominator: 1)
+    else 1
+    end
   end
 
-  def reader_contract_filter_value(_metric, key)
-    { "country" => "MY", "status" => "completed" }.fetch(key)
+  def reader_contract_filter_value(_metric, key, shop:)
+    { "country" => "my", "status" => "completed" }.fetch(key)
+  end
+
+  def reader_contract_filter_miss(_metric, key, shop:)
+    { "country" => "SG", "status" => "rejected" }.fetch(key)
   end
 end
 
@@ -104,6 +115,49 @@ class ReaderContractCatchesTest < Minitest::Test
 
     refute(result.passed?)
     assert_match(/fake.average_order: the month bucket differs from the total/, result.failures.first.message)
+  end
+
+  # Total is cut at the shop's midnight; the day series at UTC midnight.
+  class UtcSeries < FakeProduct::Facts
+    def daily
+      rows.group_by { |row| row.at.utc.to_date }.transform_values(&:size)
+    end
+  end
+
+  # Accepts the country filter and then ignores it.
+  class IgnoresFilters < FakeProduct::Facts
+    private
+
+    def rows = FakeProduct.facts_for(shop, period_range)
+  end
+
+  class SloppyProduct < ReaderContractTest
+    def reader_contract_catalog
+      @reader_contract_catalog ||= FakeProduct.catalog(
+        definitions: {
+          "fake.utc_series" => FakeProduct.definition(operations: [:query], reader: UtcSeries.with),
+          "fake.ignores_filters" => FakeProduct.definition(
+            operations: [:query], grains: ["total"], reader: IgnoresFilters.with(accepted_filters: ["country"]),
+          ),
+        },
+      )
+    end
+  end
+
+  Minitest::Runnable.runnables.delete(SloppyProduct)
+
+  def test_a_day_series_cut_in_utc_fails_the_day_boundary_check
+    result = SloppyProduct.new("test_reader_contract_counts_each_day_in_the_shops_time_zone").run
+
+    refute(result.passed?)
+    assert_match(/fake.utc_series in Asia\/Kuala_Lumpur: the day series cuts days differently/, result.failures.first.message)
+  end
+
+  def test_an_ignored_filter_fails_the_filter_check
+    result = SloppyProduct.new("test_reader_contract_filters_keep_and_drop_the_seeded_fact").run
+
+    refute(result.passed?)
+    assert_match(/fake.ignores_filters: filter country kept a fact it should drop/, result.failures.first.message)
   end
 
   def test_the_same_reader_still_passes_the_checks_it_does_not_break

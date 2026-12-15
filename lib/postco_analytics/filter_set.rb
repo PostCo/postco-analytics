@@ -25,8 +25,22 @@ module PostcoAnalytics
         end
 
         filter = @metric.reader.filter(key.to_s)
-        [key.to_s, filter.validate!(key, list, shop: @shop, vocabulary: @metric.catalog.filter_vocabulary)]
+        vocabulary = @metric.catalog.filter_vocabulary
+        accepted = filter.validate!(key, list, shop: @shop, vocabulary: vocabulary)
+        [key.to_s, accepted_values!(accepted, vocabulary, key)]
       end
+    end
+
+    private
+
+    # The vocabulary's answer becomes the values the reader filters by, so returning nothing
+    # would silently filter everything out.
+    def accepted_values!(accepted, vocabulary, key)
+      return accepted if accepted.is_a?(Array) && accepted.any?
+
+      raise ArgumentError,
+        "#{vocabulary}#validate! must return the accepted values of filter '#{key}' as a non-empty " \
+          "Array; it returned #{accepted.inspect}"
     end
   end
 end

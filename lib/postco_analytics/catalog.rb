@@ -16,7 +16,8 @@ module PostcoAnalytics
     # @param time_zone [#call] shop -> IANA zone name
     # @param time_basis [#call] shop -> the name of the timestamp a figure is dated by
     # @param currency [#call] shop -> ISO code; needed by a money metric
-    # @param currency_eras [#call] (shop, time_zone:, period:) -> #single_currency, #mixed?, #summary
+    # @param currency_eras [#call] (shop, time_zone:, period:) -> a CurrencyEras; defaults to the
+    #   shop's one currency for all time (CurrencyEras.single(currency))
     # @param data_start [#call] (shop, time_zone:) -> the first date the shop has data, or nil
     # @param data_start_name [String] what that first date is, as in "this retailer's first return"
     # @param filter_vocabulary [Class] KINDS, and .new(shop:).validate!(kind, key, values)
@@ -47,16 +48,14 @@ module PostcoAnalytics
       @sensitive_dimensions = sensitive_dimensions.freeze
       @implemented_operations = implemented_operations.freeze
       @currency = currency
-      @currency_eras = currency_eras
+      @currency_eras = currency_eras || (currency && CurrencyEras.single(currency))
       @data_start = data_start
       @data_start_name = data_start_name
       @filter_vocabulary = filter_vocabulary
       @freshness = { Freshness::LIVE => -> { Freshness::LIVE_STALENESS } }.merge(freshness).freeze
       @statement_timeout = statement_timeout
       @week_start = week_start
-      @metrics = definitions.to_h do |key, attributes|
-        [key.to_s, metric_class.new(key: key.to_s, catalog: self, **attributes)]
-      end.freeze
+      @metrics = definitions.to_h { |key, attributes| [key.to_s, build_metric(metric_class, key.to_s, attributes)] }.freeze
 
       validate!
       freeze
@@ -142,15 +141,27 @@ module PostcoAnalytics
       raise ArgumentError, "#{metric.key}: a money metric needs the catalog's currency and currency_eras"
     end
 
+    # Names the metric in errors Ruby raises itself, such as a missing attribute.
+    def build_metric(metric_class, key, attributes)
+      metric_class.new(key: key, catalog: self, **attributes)
+    rescue ArgumentError => error
+      raise if error.message.start_with?(key, key.inspect)
+
+      raise ArgumentError, "#{key}: #{error.message}"
+    end
+
     def validate_filter_kinds!(metric)
       metric.filters.each do |key|
         kind = metric.reader.filter(key).kind
-        known = filter_vocabulary ? filter_vocabulary::KINDS : []
-        next if known.include?(kind)
+        if filter_vocabulary.nil?
+          raise ArgumentError,
+            "#{metric.key}: filter #{key} takes #{kind.inspect}; pass the catalog a filter_vocabulary: that knows it"
+        end
+        next if filter_vocabulary::KINDS.include?(kind)
 
         raise ArgumentError,
           "#{metric.key}: filter #{key} takes #{kind.inspect}, which the catalog's filter_vocabulary " \
-            "does not know. Known kinds are #{known.presence&.join(", ") || "none"}."
+            "does not know. Known kinds are #{filter_vocabulary::KINDS.join(", ")}."
       end
     end
   end

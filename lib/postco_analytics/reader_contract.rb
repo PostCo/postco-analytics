@@ -4,15 +4,39 @@ module PostcoAnalytics
   # Checks a product runs against its own readers and data. Include it in a Minitest test
   # class and define:
   #
-  #   reader_contract_catalog                     -> the product's Catalog
-  #   reader_contract_shop(time_zone:)            -> a new shop in that zone
-  #   reader_contract_seed(metric, shop, at:)     -> record one fact the metric counts, at that time,
-  #                                                  and run any rollup that has to see it
-  #   reader_contract_filter_value(metric, key)   -> a value the filter accepts
+  #   reader_contract_catalog                          -> the product's Catalog
+  #   reader_contract_shop(time_zone:)                 -> a new shop in that zone
+  #   reader_contract_seed(metric, shop, at:)          -> record one fact the metric counts, at that
+  #       time, through the product's real write path (the code that stamps a bucket date, the
+  #       nightly rollup), and return the figure that fact alone gives: an Integer, or a Fraction
+  #       for a ratio or an average
+  #   reader_contract_filter_value(metric, key, shop:) -> a filter value that keeps seeded facts
+  #   reader_contract_filter_miss(metric, key, shop:)  -> a filter value that keeps none of them
   module ReaderContract
     ZONES = ["Asia/Kuala_Lumpur", "America/Los_Angeles"].freeze
     DAY = Date.new(2026, 6, 10)
     UNKNOWN = "postco_analytics_unknown"
+
+    def test_reader_contract_has_metrics_to_check
+      refute_empty(contract_metrics, "the catalog offers no metric for query, so the kit checks nothing")
+    end
+
+    # Catches a reader reading the wrong column, or another shop's rows.
+    def test_reader_contract_reads_back_exactly_the_seeded_fact
+      contract_metrics.each do |metric|
+        shop = reader_contract_shop(time_zone: ZONES.first)
+        other = reader_contract_shop(time_zone: ZONES.first)
+        expected = reader_contract_seed(metric, shop, at: local_noon(DAY, ZONES.first))
+        reader_contract_seed(metric, other, at: local_noon(DAY, ZONES.first))
+        range = contract_range(DAY, DAY, ZONES.first)
+
+        assert_equal(
+          Value.integer(expected, unit: metric.unit),
+          Value.integer(contract_query(metric, shop, range).total, unit: metric.unit),
+          "#{metric.key}: the total is not what the one seeded fact gives (another shop's fact was seeded too)",
+        )
+      end
+    end
 
     def test_reader_contract_series_adds_up_to_the_total_for_an_additive_metric
       contract_metrics.select(&:additive?).each do |metric|
@@ -75,39 +99,42 @@ module PostcoAnalytics
       end
     end
 
-    def test_reader_contract_accepts_every_declared_dimension
+    # One fact: every group it lands in holds all of it, and a second shop's fact is in none.
+    def test_reader_contract_breaks_one_fact_down_by_every_dimension
       contract_metrics.select { |metric| metric.supports?(:breakdown) }.each do |metric|
         shop = reader_contract_shop(time_zone: ZONES.first)
-        reader_contract_seed(metric, shop, at: local_noon(DAY, ZONES.first))
+        expected = Value.integer(reader_contract_seed(metric, shop, at: local_noon(DAY, ZONES.first)), unit: metric.unit)
+        reader_contract_seed(metric, reader_contract_shop(time_zone: ZONES.first), at: local_noon(DAY, ZONES.first))
 
         metric.dimensions.each do |dimension|
-          result = contract_query(metric, shop, contract_range(DAY, DAY, ZONES.first)).breakdown(
+          groups = contract_query(metric, shop, contract_range(DAY, DAY, ZONES.first)).breakdown(
             dimension: dimension, limit: Limits::MAX_BREAKDOWN_GROUPS,
-          )
+          )[:groups]
 
-          assert_kind_of(Array, result[:groups], "#{metric.key}: breakdown by #{dimension}")
+          refute_empty(groups, "#{metric.key}: breakdown by #{dimension} found no group for the seeded fact")
+          groups.each do |group|
+            assert_equal(
+              expected, Value.integer(group[:amount], unit: metric.unit),
+              "#{metric.key}: breakdown by #{dimension}, group #{group[:group]} does not hold the one seeded fact",
+            )
+          end
         end
       end
     end
 
-    def test_reader_contract_accepts_every_declared_filter
+    # Values go through FilterSet as text, as the controller sends them.
+    def test_reader_contract_filters_keep_and_drop_the_seeded_fact
       contract_metrics.each do |metric|
-        shop = reader_contract_shop(time_zone: ZONES.first)
-
         metric.filters.each do |key|
-          filters = FilterSet.new(shop: shop, metric: metric).validate!(key => [reader_contract_filter_value(metric, key)])
+          shop = reader_contract_shop(time_zone: ZONES.first)
+          expected = Value.integer(reader_contract_seed(metric, shop, at: local_noon(DAY, ZONES.first)), unit: metric.unit)
+          range = contract_range(DAY, DAY, ZONES.first)
 
-          contract_query(metric, shop, contract_range(DAY, DAY, ZONES.first), filters: filters).total
-        end
-      end
-    end
+          kept = filtered_total(metric, shop, range, key, reader_contract_filter_value(metric, key, shop: shop))
+          dropped = filtered_total(metric, shop, range, key, reader_contract_filter_miss(metric, key, shop: shop))
 
-    def test_reader_contract_refuses_an_unknown_dimension
-      contract_metrics.each do |metric|
-        shop = reader_contract_shop(time_zone: ZONES.first)
-
-        assert_raises(DimensionNotAllowedError, "#{metric.key}: accepted an unknown dimension") do
-          contract_query(metric, shop, contract_range(DAY, DAY, ZONES.first)).breakdown(dimension: UNKNOWN, limit: 1)
+          assert_equal(expected, Value.integer(kept, unit: metric.unit), "#{metric.key}: filter #{key} dropped the fact it should keep")
+          assert(Value.empty?(dropped), "#{metric.key}: filter #{key} kept a fact it should drop")
         end
       end
     end
@@ -139,6 +166,14 @@ module PostcoAnalytics
             Value.integer(first, unit: metric.unit),
             "#{metric.key} in #{zone}: the two days differ",
           )
+          next unless metric.supports_grain?("day")
+
+          days = contract_query(metric, shop, contract_range(DAY, DAY + 1, zone), grain: "day").series
+          assert_equal(
+            [first, second].map { |amount| Value.integer(amount, unit: metric.unit) },
+            days.map { |point| Value.integer(point[:amount], unit: metric.unit) },
+            "#{metric.key} in #{zone}: the day series cuts days differently from the total",
+          )
         end
       end
     end
@@ -151,6 +186,11 @@ module PostcoAnalytics
 
     def contract_query(metric, shop, range, grain: "total", filters: {})
       MetricQuery.new(shop: shop, metric: metric, time_range: range, grain: grain, filters: filters)
+    end
+
+    def filtered_total(metric, shop, range, key, value)
+      filters = FilterSet.new(shop: shop, metric: metric).validate!(key => [value.to_s])
+      contract_query(metric, shop, range, filters: filters).total
     end
 
     def contract_compare(metric, shop, period_a, period_b, dimension: nil)

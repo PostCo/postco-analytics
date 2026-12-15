@@ -35,6 +35,13 @@ module PostcoAnalytics
     end
   end
 
+  # For a product's authorize_analytics_metric!: the caller may not read this metric.
+  class InsufficientScopeError < Error
+    def initialize(message)
+      super(message, error_code: "insufficient_scope", http_status: :forbidden)
+    end
+  end
+
   class FilterNotAllowedError < Error
     def initialize(message)
       super(message, error_code: "filter_not_allowed")

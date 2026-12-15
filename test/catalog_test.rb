@@ -138,10 +138,48 @@ class CatalogTest < Minitest::Test
     assert_match(/freshness basis "nightly_rollup" is not registered/, error.message)
   end
 
-  def test_refuses_a_money_metric_without_currency_hooks
-    error = assert_raises(ArgumentError) { build(FakeProduct::DEFINITIONS, currency_eras: nil) }
+  def test_refuses_a_money_metric_without_a_currency
+    error = assert_raises(ArgumentError) { build(FakeProduct::DEFINITIONS, currency: nil, currency_eras: nil) }
 
     assert_match(/fake.revenue: a money metric needs/, error.message)
+  end
+
+  def test_defaults_currency_eras_to_the_shops_one_currency
+    catalog = build(FakeProduct::DEFINITIONS, currency_eras: nil)
+    eras = catalog.currency_eras(FakeProduct::Shop.new(currency: "MYR"), time_zone: "UTC", period: nil)
+
+    assert_equal("MYR", eras.single_currency)
+    refute(eras.mixed?)
+  end
+
+  def test_refuses_operations_written_as_strings
+    error = assert_raises(ArgumentError) { build({ "x.y" => FakeProduct.definition(operations: ["query"], reader: FakeProduct::Facts.with) }) }
+
+    assert_match(/x.y: unknown operations \["query"\]/, error.message)
+  end
+
+  def test_refuses_an_unknown_grain
+    error = assert_raises(ArgumentError) { build({ "x.y" => FakeProduct.definition(grains: ["total", "days"], reader: FakeProduct::Facts.with) }) }
+
+    assert_match(/x.y: unknown grains \["days"\]/, error.message)
+  end
+
+  def test_refuses_a_key_the_routes_cannot_serve
+    error = assert_raises(ArgumentError) { build({ "x.AOV-lift" => FakeProduct.definition(reader: FakeProduct::Facts.with) }) }
+
+    assert_match(/a metric key uses only lowercase letters/, error.message)
+  end
+
+  def test_names_the_metric_missing_an_attribute
+    error = assert_raises(ArgumentError) { build({ "x.y" => FakeProduct.definition(reader: FakeProduct::Facts.with).except(:includes) }) }
+
+    assert_match(/\Ax.y: missing keyword: :includes/, error.message)
+  end
+
+  def test_tells_a_catalog_with_filters_to_pass_a_vocabulary
+    error = assert_raises(ArgumentError) { build(FakeProduct::DEFINITIONS, filter_vocabulary: nil) }
+
+    assert_match(/pass the catalog a filter_vocabulary:/, error.message)
   end
 
   def test_refuses_a_filter_kind_the_vocabulary_does_not_know

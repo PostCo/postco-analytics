@@ -52,4 +52,16 @@ class FilterSetTest < Minitest::Test
 
     assert_match(/Accepted filters are none/, error.message)
   end
+
+  class SilentVocabulary < FakeProduct::Vocabulary
+    def validate!(*) = nil
+  end
+
+  def test_refuses_a_vocabulary_that_returns_no_values
+    catalog = FakeProduct.catalog(filter_vocabulary: SilentVocabulary)
+    filter_set = PostcoAnalytics::FilterSet.new(shop: shop, metric: catalog.fetch("fake.orders"))
+
+    error = assert_raises(ArgumentError) { filter_set.validate!("country" => ["MY"]) }
+    assert_match(/must return the accepted values of filter 'country' as a non-empty Array; it returned nil/, error.message)
+  end
 end

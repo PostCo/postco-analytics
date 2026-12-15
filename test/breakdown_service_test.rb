@@ -124,4 +124,38 @@ class BreakdownServiceTest < Minitest::Test
 
     assert_equal([["SG", 2_000], ["MY", 1_000]], groups.map { |group| group.values_at(:group, :value) })
   end
+
+  class Named < FakeProduct::Facts
+    def breakdown(dimension:)
+      groups, = super
+      [groups, groups.keys.to_h { |code| [code.to_sym, { name: "Country #{code}" }] }]
+    end
+  end
+
+  class Clashing < FakeProduct::Facts
+    def breakdown(dimension:)
+      groups, = super
+      [groups, groups.keys.to_h { |code| [code, { value: "oops" }] }]
+    end
+  end
+
+  def breakdown_with(reader, dimension: "country")
+    catalog = FakeProduct.catalog(definitions: { "x.y" => FakeProduct.definition(dimensions: ["country"], reader: reader.with) })
+    PostcoAnalytics::BreakdownService.new(
+      shop: shop, metric: catalog.fetch("x.y"), time_range: june, dimension: dimension, correlation_id: "req-1",
+    ).call
+  end
+
+  def test_finds_attributes_whatever_type_their_keys_are
+    record("MY")
+
+    assert_equal("Country MY", breakdown_with(Named)[:data][:groups].first[:name])
+  end
+
+  def test_refuses_attributes_that_would_replace_the_figure
+    record("MY")
+
+    error = assert_raises(ArgumentError) { breakdown_with(Clashing) }
+    assert_match(/x.y: breakdown attributes value would replace the row's own fields/, error.message)
+  end
 end

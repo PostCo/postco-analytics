@@ -19,7 +19,7 @@ class AnalyticsController < ActionController::API
   def authorize_analytics_metric!(metric)
     return unless HIDDEN.include?(metric.key)
 
-    raise PostcoAnalytics::Error.new("Not for you.", error_code: "insufficient_scope", http_status: :forbidden)
+    raise PostcoAnalytics::InsufficientScopeError, "Not for you."
   end
 
   def analytics_metric_listed?(metric) = !HIDDEN.include?(metric.key)

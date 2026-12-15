@@ -5,6 +5,10 @@ module PostcoAnalytics
   # settings back from.
   class Metric
     AGGREGATE_OPERATIONS = [:query, :breakdown, :compare].freeze
+    OPERATIONS = (AGGREGATE_OPERATIONS + [:records]).freeze
+    GRAINS = (Limits::GRAINS + ["row"]).freeze
+    # The routes match only these, so any other key would be listed but never describable.
+    KEY_FORMAT = /\A[a-z0-9_.]+\z/
 
     # The catalogue listing carries these, under the same keys and shapes describe_metric uses.
     SUMMARY_KEYS = [
@@ -150,6 +154,21 @@ module PostcoAnalytics
     private
 
     def validate_definition!
+      unless key.match?(KEY_FORMAT)
+        raise ArgumentError, "#{key.inspect}: a metric key uses only lowercase letters, digits, _ and ."
+      end
+
+      unknown_operations = operations.reject { |operation| OPERATIONS.include?(operation) }
+      if unknown_operations.any?
+        raise ArgumentError,
+          "#{key}: unknown operations #{unknown_operations.inspect}; use symbols from #{OPERATIONS.inspect}"
+      end
+
+      unknown_grains = grains.reject { |grain| GRAINS.include?(grain) }
+      if unknown_grains.any?
+        raise ArgumentError, "#{key}: unknown grains #{unknown_grains.inspect}; use strings from #{GRAINS.inspect}"
+      end
+
       unless Value::UNITS.include?(unit)
         raise ArgumentError, "#{key}: unknown unit #{unit.inspect} — known units are #{Value::UNITS.join(", ")}"
       end
