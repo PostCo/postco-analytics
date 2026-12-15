@@ -29,5 +29,6 @@ require_relative "postco_analytics/comparison_service"
 module PostcoAnalytics
   autoload :Controller, "postco_analytics/controller"
   autoload :Routes, "postco_analytics/routes"
+  autoload :EndpointContract, "postco_analytics/endpoint_contract"
   autoload :ReaderContract, "postco_analytics/reader_contract"
 end

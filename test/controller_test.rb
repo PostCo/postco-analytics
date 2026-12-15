@@ -128,6 +128,47 @@ class ControllerTest < Minitest::Test
     )
   end
 
+  def test_names_the_argument_the_type_it_should_be_and_the_type_sent
+    valid = { metric: "fake.orders", dimension: "country", **june }
+
+    {
+      ["query", { **june, metric: 7 }] => "metric must be a string, got a number.",
+      ["query", { **valid.except(:dimension), grain: ["day"] }] => "grain must be a string, got a list.",
+      ["query", { metric: "fake.orders", relative_range: { x: 1 } }] => "relative_range must be a string, got an object.",
+      ["breakdown", { **valid, limit: [5] }] => "limit must be a whole number, got a list.",
+      ["breakdown", { **valid, limit: true }] => "limit must be a whole number, got a boolean.",
+      ["query", { metric: "fake.orders", **june, filters: { country: [["MY"]] } }] => "filters.country must be a list of strings.",
+      ["compare", { metric: "fake.orders", period_a: "last_7_days", period_b: june }] =>
+        "period_a must be an object with a relative_range, or a start_date and end_date, got a string.",
+      ["compare", { metric: "fake.orders", period_a: june, period_b: { relative_range: 7 } }] =>
+        "period_b.relative_range must be a string, got a number.",
+    }.each do |(operation, params), message|
+      status, body = request("POST", "/v1/#{operation}", params)
+
+      assert_equal([400, "invalid_argument", message], [status, *body[:error].values_at(:code, :message)])
+    end
+  end
+
+  def test_still_answers_the_loose_arguments_it_always_took
+    valid = { metric: "fake.orders", **june }
+
+    [
+      ["breakdown", { **valid, dimension: "country", limit: "5" }],
+      ["breakdown", { **valid, dimension: "country", limit: 5.0 }],
+      ["breakdown", { **valid, dimension: "country", limit: "" }],
+      ["query", { **valid, filters: [] }],
+      ["query", { **valid, grain: nil, filters: nil, relative_range: "" }],
+      ["query", { **valid, filters: { country: "MY" } }],
+      ["compare", { metric: "fake.orders", period_a: { start_date: "2026-05-01", end_date: "2026-05-31" }, period_b: june, limit: nil, dimension: nil }],
+    ].each { |operation, params| assert_equal(200, request("POST", "/v1/#{operation}", params).first, params.inspect) }
+  end
+
+  def test_refuses_a_class_of_the_wrong_type
+    status, body = request("GET", "/v1/metrics?class[]=aggregate")
+
+    assert_equal([400, "class must be a string, got a list."], [status, body[:error][:message]])
+  end
+
   def test_requires_a_metric
     status, body = request("POST", "/v1/query", june)
 

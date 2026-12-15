@@ -29,7 +29,7 @@ module PostcoAnalytics
     def list_metrics
       reject_unknown_arguments("class")
 
-      metrics = analytics_catalog.by_class(params[:class]).select { |metric| analytics_metric_listed?(metric) }
+      metrics = analytics_catalog.by_class(text_argument(:class)).select { |metric| analytics_metric_listed?(metric) }
 
       render_analytics(
         data: { metrics: metrics.map { |metric| metric.to_summary(shop: analytics_shop) } },
@@ -70,7 +70,7 @@ module PostcoAnalytics
           shop: analytics_shop,
           metric: metric,
           time_range: resolved_time_range(params, metric),
-          grain: params[:grain],
+          grain: text_argument(:grain),
           filters: permitted_filters,
           correlation_id: correlation_id,
         ).call,
@@ -87,8 +87,8 @@ module PostcoAnalytics
           shop: analytics_shop,
           metric: metric,
           time_range: resolved_time_range(params, metric),
-          dimension: params.require(:dimension),
-          limit: params[:limit],
+          dimension: text_argument(:dimension) || params.require(:dimension),
+          limit: limit_argument,
           filters: permitted_filters,
           correlation_id: correlation_id,
         ).call,
@@ -105,8 +105,8 @@ module PostcoAnalytics
           metric: resolved_metric,
           period_a: resolved_period(:period_a),
           period_b: resolved_period(:period_b),
-          dimension: params[:dimension],
-          limit: params[:limit],
+          dimension: text_argument(:dimension),
+          limit: limit_argument,
           filters: permitted_filters,
           correlation_id: correlation_id,
         ).call,
@@ -172,22 +172,60 @@ module PostcoAnalytics
       end
 
       hash = raw.respond_to?(:to_unsafe_h) ? raw.to_unsafe_h : raw
-      hash.to_h { |key, values| [key.to_s, Array.wrap(values).map(&:to_s)] }
+      hash.to_h do |key, values|
+        values = Array.wrap(values)
+        if values.any? { |value| value.is_a?(Array) || value.is_a?(Hash) }
+          raise InvalidArgumentError, "filters.#{key} must be a list of strings."
+        end
+
+        [key.to_s, values.map(&:to_s)]
+      end
+    end
+
+    # A blank value counts as not sent, whatever its type.
+    def text_argument(name, source = params, label = name)
+      value = source[name]
+      return if value.blank?
+      return value if value.is_a?(String)
+
+      raise InvalidArgumentError, "#{label} must be a string, got #{json_type(value)}."
+    end
+
+    def limit_argument
+      value = params[:limit]
+      return if value.blank?
+      return value if value.is_a?(String) || (value.is_a?(Numeric) && value.finite?)
+
+      raise InvalidArgumentError, "limit must be a whole number, got #{json_type(value)}."
+    end
+
+    def json_type(value)
+      case value
+      when String then "a string"
+      when Numeric then "a number"
+      when true, false then "a boolean"
+      when Array then "a list"
+      else "an object"
+      end
     end
 
     def resolved_metric
-      analytics_catalog.fetch(params.require(:metric)).tap { |metric| authorize_analytics_metric!(metric) }
+      analytics_catalog.fetch(text_argument(:metric) || params.require(:metric)).tap { |metric| authorize_analytics_metric!(metric) }
     end
 
-    def resolved_time_range(source, metric = nil)
+    # @param within [Symbol, nil] the period these arguments are nested in
+    def resolved_time_range(source, metric = nil, within: nil)
+      relative_range, start_date, end_date = PERIOD_KEYS.map do |key|
+        text_argument(key, source, [within, key].compact.join("."))
+      end
       time_zone = analytics_catalog.time_zone_for(analytics_shop)
 
       TimeRange.resolve(
         time_zone: time_zone,
-        first_date: source[:relative_range] == TimeRange::ALL_TIME ? all_time_start(metric, time_zone) : nil,
-        relative_range: source[:relative_range],
-        start_date: source[:start_date],
-        end_date: source[:end_date],
+        first_date: relative_range == TimeRange::ALL_TIME ? all_time_start(metric, time_zone) : nil,
+        relative_range: relative_range,
+        start_date: start_date,
+        end_date: end_date,
       )
     end
 
@@ -211,14 +249,19 @@ module PostcoAnalytics
             "and end_date as YYYY-MM-DD."
       end
 
-      attributes = (period.respond_to?(:to_unsafe_h) ? period.to_unsafe_h : period.to_h).stringify_keys
+      unless period.respond_to?(:to_unsafe_h)
+        raise InvalidArgumentError,
+          "#{key} must be an object with a relative_range, or a start_date and end_date, got #{json_type(period)}."
+      end
+
+      attributes = period.to_unsafe_h
       reject_unknown_period_keys(key, attributes)
       if attributes["relative_range"] == TimeRange::ALL_TIME
         raise InvalidArgumentError,
           "#{key} can't be all_time: a comparison needs two periods. Pass start_date and end_date as YYYY-MM-DD."
       end
 
-      resolved_time_range(attributes.symbolize_keys)
+      resolved_time_range(attributes, within: key)
     end
 
     # The top-level guard only sees top-level keys, so nested period arguments go here.
