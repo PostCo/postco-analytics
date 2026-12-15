@@ -16,7 +16,8 @@ module PostcoAnalytics
   # and, where a dimension can be blank (an order without a country):
   #
   #   reader_contract_seed_blank(metric, dimension, shop, at:) -> as reader_contract_seed, but the
-  #       fact has no value for that dimension; nil where the dimension always has one
+  #       fact has no value for that dimension; nil where the dimension always has one, or
+  #       where the reader gives blank values a group of their own
   module ReaderContract
     ZONES = ["Asia/Kuala_Lumpur", "America/Los_Angeles"].freeze
     DAY = Date.new(2026, 6, 10)

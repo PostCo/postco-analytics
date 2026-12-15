@@ -13,7 +13,7 @@ Gem::Specification.new do |spec|
   spec.metadata["allowed_push_host"] = "https://not-published.invalid"
   spec.metadata["rubygems_mfa_required"] = "true"
 
-  spec.files = Dir["lib/**/*.rb", "README.md"]
+  spec.files = Dir["lib/**/*.rb", "README.md", "CHANGELOG.md"]
   spec.require_paths = ["lib"]
 
   spec.add_dependency "actionpack", ">= 7.2", "< 9"
