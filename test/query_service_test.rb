@@ -195,4 +195,13 @@ class QueryServiceTest < Minitest::Test
     assert(result[:data][:series].all? { |point| point[:value].zero? })
     assert_equal("no_data", result[:meta][:empty_reason])
   end
+
+  def test_a_plain_average_series_divides_each_bucket_and_leaves_quiet_ones_empty
+    [["2026-04-10 10:00", 5], ["2026-04-20 10:00", 4], ["2026-06-10 10:00", 3]].each do |local, stars|
+      FakeProduct.record(shop: shop, at: at(local), amount: stars)
+    end
+    result = query("fake.rating", time_range: range("2026-04-01", "2026-06-30"), grain: "month")
+
+    assert_equal(["4.5", "0.0", "3.0"], result[:data][:series].map { |point| point[:formatted] })
+  end
 end

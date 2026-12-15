@@ -77,6 +77,7 @@ module PostcoAnalytics
 
     def money? = unit == "minor_currency_units"
     def ratio? = unit == "ratio"
+    def average? = unit == "average"
 
     # Whether a day-grain series adds up to the total. Read only by the reader contract tests.
     def additive? = @additive
@@ -182,6 +183,7 @@ module PostcoAnalytics
         raise ArgumentError, "#{key}: its reader cannot break down by #{unknown.join(", ")}"
       end
 
+      raise ArgumentError, "#{key}: an average is not additive" if average? && additive?
       return unless ratio?
 
       raise ArgumentError, "#{key}: a ratio cannot be compared across periods; drop :compare" if operations.include?(:compare)

@@ -124,4 +124,21 @@ class ValueTest < Minitest::Test
   def test_money_takes_a_whole_decimal_from_a_numeric_sum
     assert_equal(1_200, Value.integer(BigDecimal("1200.0"), unit: "minor_currency_units"))
   end
+
+  def test_an_average_is_divided_once_into_tenths_rounded_half_up
+    { [87, 20] => [44, "4.4"], [5, 1] => [50, "5.0"], [1, 3] => [3, "0.3"], [98_765, 10] => [98_765, "9,876.5"] }
+      .each do |(numerator, denominator), (value, formatted)|
+        assert_equal(
+          { value: value, formatted: formatted, currency: nil, exponent: 1 },
+          Value.encode(Fraction.new(numerator: numerator, denominator: denominator), unit: "average"),
+        )
+      end
+  end
+
+  # An Integer 4 would otherwise read as 0.4.
+  def test_an_average_metric_must_return_a_fraction
+    error = assert_raises(ArgumentError) { Value.encode(4, unit: "average") }
+
+    assert_equal("an average must be a PostcoAnalytics::Fraction, got 4", error.message)
+  end
 end

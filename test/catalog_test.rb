@@ -196,4 +196,12 @@ class CatalogTest < Minitest::Test
   def test_refuses_a_shop_with_no_time_zone
     assert_raises(ArgumentError) { catalog.time_zone_for(FakeProduct::Shop.new(time_zone: "")) }
   end
+
+  def test_refuses_an_average_declared_additive
+    error = assert_raises(ArgumentError) do
+      build({ "fake.rating" => FakeProduct.definition(unit: "average", additive: true, reader: FakeProduct::Facts.with(aggregate: :average)) })
+    end
+
+    assert_equal("fake.rating: an average is not additive", error.message)
+  end
 end

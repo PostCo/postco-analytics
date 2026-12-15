@@ -171,6 +171,12 @@ module FakeProduct
       dimensions: ["country"],
       reader: Facts.with(aggregate: :average, accepted_filters: ["country"]),
     ),
+    "fake.rating" => definition(
+      title: "Average rating",
+      unit: "average",
+      dimensions: ["country"],
+      reader: Facts.with(aggregate: :average, accepted_filters: ["country"]),
+    ),
     "fake.return_rate" => definition(
       title: "Return rate",
       unit: "ratio",

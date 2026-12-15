@@ -62,11 +62,14 @@ A figure is one of:
 | `count` | Integer |
 | `minor_currency_units` | Integer in cents, never a `Money` object or a Float |
 | `minor_currency_units`, an average | `PostcoAnalytics::Fraction.new(numerator: cents, denominator: count)` |
+| `average` | `PostcoAnalytics::Fraction.new(numerator: sum, denominator: count)`, shown to one decimal (`4.4`) |
 | `ratio` | `PostcoAnalytics::Fraction.new(numerator: part, denominator: whole)` |
 
-The gem divides a Fraction once, at the end, per total, bucket and group: an average into whole
-cents (half to even), a ratio into ten-thousandths (`exponent: 4`). Return the parts, never a
-divided figure, so weeks, months and totals divide the sums. A ratio cannot offer `compare`.
+The gem divides a Fraction once, at the end, per total, bucket and group: an average amount of money
+into whole cents (half to even), an `average` into tenths (half up, `exponent: 1`), a ratio into
+ten-thousandths (`exponent: 4`). Return the parts, never a divided figure, so weeks, months and
+totals divide the sums. A ratio cannot offer `compare`. An `average` can: the change is between the
+two figures as shown, and is null when only one period has rows.
 
 Inside a reader: `shop`, `metric`, `time_range` (`start_date`, `end_date`, `time_zone`),
 `period_range` (the range as zoned times), `filters` and `filter_values(key)` (the validated

@@ -22,7 +22,7 @@ class ReaderContractTest < Minitest::Test
 
     case metric.key
     when "fake.revenue" then 1_500
-    when "fake.average_order" then PostcoAnalytics::Fraction.new(numerator: 1_500, denominator: 1)
+    when "fake.average_order", "fake.rating" then PostcoAnalytics::Fraction.new(numerator: 1_500, denominator: 1)
     when "fake.return_rate" then PostcoAnalytics::Fraction.new(numerator: 1, denominator: 1)
     else 1
     end

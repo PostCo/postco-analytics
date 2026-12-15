@@ -274,4 +274,49 @@ class ComparisonServiceTest < Minitest::Test
     assert_equal(5_000, split[:data][:period_b][:value])
     assert_nil(split[:meta][:empty_reason])
   end
+
+  def rate(local, stars, country: "MY")
+    FakeProduct.record(shop: shop, at: at(local), amount: stars, country: country)
+  end
+
+  def test_compares_two_averages_as_the_merchant_sees_them
+    rate("2026-05-10 10:00", 5)
+    rate("2026-05-11 10:00", 4)
+    rate("2026-06-10 10:00", 4)
+    result = compare("fake.rating", period_a: may, period_b: june)
+
+    assert_equal("4.5", result[:data][:period_a][:formatted])
+    assert_equal({ value: -5, formatted: "-0.5", currency: nil, exponent: 1 }, result[:data][:absolute_change])
+    assert_equal("-11.1%", result[:data][:relative_change_formatted])
+  end
+
+  # A month without reviews has no rating, so the next month did not rise from 0.
+  def test_an_average_has_no_change_from_or_to_a_period_without_rows
+    rate("2026-06-10 10:00", 4)
+
+    [[may, june], [june, range("2026-07-01", "2026-07-31")]].each do |period_a, period_b|
+      result = compare("fake.rating", period_a: period_a, period_b: period_b, dimension: "country")
+
+      [result[:data], result[:data][:groups].first].each do |change|
+        assert_equal([nil, nil, nil], change.values_at(:absolute_change, :relative_change, :relative_change_formatted))
+      end
+      assert_nil(result[:meta][:empty_reason])
+    end
+  end
+
+  def test_an_average_split_handles_a_group_in_only_one_period
+    rate("2026-05-10 10:00", 5, country: "MY")
+    rate("2026-06-10 10:00", 4, country: "SG")
+    groups = compare("fake.rating", period_a: may, period_b: june, dimension: "country")[:data][:groups]
+
+    assert_equal(["SG", "MY"], groups.map { |group| group[:group] })
+    assert_equal([nil, nil], groups.map { |group| group[:absolute_change] })
+  end
+
+  def test_two_periods_without_rows_compare_as_no_data
+    result = compare("fake.rating", period_a: range("2026-05-01", "2026-05-31"), period_b: june)
+
+    assert_equal(0, result[:data][:absolute_change][:value])
+    refute_nil(result[:meta][:empty_reason])
+  end
 end
