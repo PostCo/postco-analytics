@@ -84,6 +84,14 @@ module PostcoAnalytics
     end
   end
 
+  # For a reader: this shop's data can't answer yet, such as a source that isn't connected or is
+  # still syncing. The message says which, and what to do.
+  class DataNotReadyError < Error
+    def initialize(message)
+      super(message, error_code: "data_not_ready", http_status: :conflict)
+    end
+  end
+
   # Raised by a catalog's statement_timeout hook when the database cancels a query.
   class QueryCanceled < StandardError; end
 end

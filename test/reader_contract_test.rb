@@ -160,6 +160,25 @@ class ReaderContractCatchesTest < Minitest::Test
     assert_match(/fake.ignores_filters: filter country kept a fact it should drop/, result.failures.first.message)
   end
 
+  # Its data_start follows another metric, so this one's earlier facts are left out of all_time.
+  class LateDataStart < ReaderContractTest
+    def reader_contract_catalog
+      @reader_contract_catalog ||= FakeProduct.catalog(
+        definitions: { "fake.requests" => FakeProduct.definition(operations: [:query], reader: FakeProduct::Facts.with, all_time: true) },
+        data_start: ->(_shop, time_zone:) { DAY + 1 },
+      )
+    end
+  end
+
+  Minitest::Runnable.runnables.delete(LateDataStart)
+
+  def test_a_data_start_later_than_a_metrics_first_fact_fails_the_all_time_check
+    result = LateDataStart.new("test_reader_contract_all_time_reaches_the_metrics_first_fact").run
+
+    refute(result.passed?)
+    assert_match(/fake.requests: data_start is later than its first fact/, result.failures.first.message)
+  end
+
   def test_the_same_reader_still_passes_the_checks_it_does_not_break
     result = BrokenProduct.new("test_reader_contract_refuses_an_unknown_filter").run
 

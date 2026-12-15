@@ -22,6 +22,8 @@ module PostcoAnalytics
       :filters,
       :operations,
       :freshness,
+      :point_in_time,
+      :all_time,
     ].freeze
 
     attr_reader :key,
@@ -54,7 +56,9 @@ module PostcoAnalytics
       operations:,
       reader: nil,
       additive: false,
-      time_basis: nil
+      time_basis: nil,
+      point_in_time: false,
+      all_time: false
     )
       @key = key
       @catalog = catalog
@@ -71,6 +75,8 @@ module PostcoAnalytics
       @reader = reader
       @additive = additive
       @time_basis = time_basis
+      @point_in_time = point_in_time
+      @all_time = all_time
       # The reader family knows how to apply a filter; the metric declares which it accepts.
       @filters = reader&.accepted_filters || []
 
@@ -83,6 +89,12 @@ module PostcoAnalytics
 
     # Whether a day-grain series adds up to the total. Read only by the reader contract tests.
     def additive? = @additive
+
+    # A figure for right now, such as points held: it has no history, so it answers today only.
+    def point_in_time? = @point_in_time
+
+    # Whether it answers relative_range all_time, from the catalog's data_start.
+    def all_time? = @all_time
 
     def freshness_basis
       reader&.freshness_basis || Freshness::LIVE
@@ -113,11 +125,21 @@ module PostcoAnalytics
       raise InvalidArgumentError, "Metric '#{key}' #{refusal}"
     end
 
+    def answers_for!(time_range)
+      return unless point_in_time?
+
+      today = Time.use_zone(time_range.time_zone) { Time.zone.today }
+      return if time_range.start_date == today && time_range.end_date == today
+
+      raise InvalidArgumentError,
+        "Metric '#{key}' is a figure for right now. Pass start_date and end_date as today's date, #{today}."
+    end
+
     def supports_grain?(grain)
       grains.include?(grain)
     end
 
-    # What describe_metric answers. The listing is sliced out of this, so a field both carry reads the same.
+    # What describe_metric answers; point_in_time and all_time appear only where true. The listing is sliced out of this, so a field both carry reads the same.
     def to_description(shop:)
       {
         key: key,
@@ -138,6 +160,7 @@ module PostcoAnalytics
         unavailable_operations: unavailable_operations.map(&:to_s),
         definition_version: catalog.definition_version,
         freshness: freshness(shop),
+        **{ point_in_time: point_in_time?, all_time: all_time? }.select { |_name, offered| offered },
       }
     end
 
@@ -189,6 +212,10 @@ module PostcoAnalytics
       unknown = reader ? dimensions - reader.supported_dimensions : []
       if unknown.any?
         raise ArgumentError, "#{key}: its reader cannot break down by #{unknown.join(", ")}"
+      end
+
+      if point_in_time? && (grains != ["total"] || operations.include?(:compare) || additive? || all_time?)
+        raise ArgumentError, "#{key}: a point_in_time metric takes grains [\"total\"] and no :compare, additive or all_time"
       end
 
       raise ArgumentError, "#{key}: an average is not additive" if average? && additive?

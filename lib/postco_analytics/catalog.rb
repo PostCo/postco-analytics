@@ -19,7 +19,8 @@ module PostcoAnalytics
     # @param currency [#call] shop -> ISO code; needed by a money metric
     # @param currency_eras [#call] (shop, time_zone:, period:) -> a CurrencyEras; defaults to the
     #   shop's one currency for all time (CurrencyEras.single(currency))
-    # @param data_start [#call] (shop, time_zone:) -> the first date the shop has data, or nil
+    # @param data_start [#call] (shop, time_zone:) -> the first date the shop has data for
+    #   any metric, or nil; all_time starts there
     # @param data_start_name [String] what that first date is, as in "this retailer's first return"
     # @param filter_vocabulary [Class] KINDS, and .new(shop:).validate!(kind, key, values)
     # @param freshness [Hash{String => #call}] basis -> shop -> { max_staleness_seconds:, next_refresh_at: }
@@ -117,6 +118,7 @@ module PostcoAnalytics
         validate_freshness!(metric)
         validate_money!(metric)
         validate_filter_kinds!(metric)
+        raise ArgumentError, "#{metric.key}: all_time needs the catalog's data_start" if metric.all_time? && !tracks_data_start?
       end
 
       return unless tracks_data_start? && data_start_name.blank?

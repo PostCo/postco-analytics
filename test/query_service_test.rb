@@ -122,7 +122,9 @@ class QueryServiceTest < Minitest::Test
   end
 
   def test_reports_no_data_without_a_data_start
-    catalog = FakeProduct.catalog(data_start: nil, data_start_name: nil)
+    catalog = FakeProduct.catalog(
+      definitions: FakeProduct::DEFINITIONS.slice("fake.orders"), data_start: nil, data_start_name: nil,
+    )
     result = PostcoAnalytics::QueryService.new(
       shop: shop, metric: catalog.fetch("fake.orders"), time_range: june, correlation_id: "req-1",
     ).call

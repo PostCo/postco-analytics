@@ -16,6 +16,7 @@ module PostcoAnalytics
     def call
       metric.supports!(:query, "cannot be queried over time.")
       validate_grain!
+      metric.answers_for!(time_range)
       @filters = FilterSet.new(shop: shop, metric: metric).validate!(@requested_filters || {})
 
       grain == "total" ? total_response : series_response

@@ -64,11 +64,12 @@ module PostcoAnalytics
     def query_metric
       reject_unknown_arguments(["metric", "relative_range", "start_date", "end_date", "grain", "filters"])
 
+      metric = resolved_metric
       render_analytics(
         QueryService.new(
           shop: analytics_shop,
-          metric: resolved_metric,
-          time_range: resolved_time_range(params),
+          metric: metric,
+          time_range: resolved_time_range(params, metric),
           grain: params[:grain],
           filters: permitted_filters,
           correlation_id: correlation_id,
@@ -80,11 +81,12 @@ module PostcoAnalytics
     def breakdown_metric
       reject_unknown_arguments(["metric", "relative_range", "start_date", "end_date", "dimension", "limit", "filters"])
 
+      metric = resolved_metric
       render_analytics(
         BreakdownService.new(
           shop: analytics_shop,
-          metric: resolved_metric,
-          time_range: resolved_time_range(params),
+          metric: metric,
+          time_range: resolved_time_range(params, metric),
           dimension: params.require(:dimension),
           limit: params[:limit],
           filters: permitted_filters,
@@ -164,13 +166,27 @@ module PostcoAnalytics
       analytics_catalog.fetch(params.require(:metric)).tap { |metric| authorize_analytics_metric!(metric) }
     end
 
-    def resolved_time_range(source)
+    def resolved_time_range(source, metric = nil)
+      time_zone = analytics_catalog.time_zone_for(analytics_shop)
+
       TimeRange.resolve(
-        time_zone: analytics_catalog.time_zone_for(analytics_shop),
+        time_zone: time_zone,
+        first_date: source[:relative_range] == TimeRange::ALL_TIME ? all_time_start(metric, time_zone) : nil,
         relative_range: source[:relative_range],
         start_date: source[:start_date],
         end_date: source[:end_date],
       )
+    end
+
+    # Today for a shop with no data yet, which answers as empty.
+    def all_time_start(metric, time_zone)
+      unless metric.all_time?
+        raise InvalidArgumentError,
+          "Metric '#{metric.key}' doesn't offer all_time. Pass start_date and end_date as YYYY-MM-DD."
+      end
+
+      window = DataWindow.new(shop: analytics_shop, catalog: analytics_catalog, time_zone: time_zone)
+      window.first_date || window.today
     end
 
     def resolved_period(key)
@@ -184,6 +200,11 @@ module PostcoAnalytics
 
       attributes = (period.respond_to?(:to_unsafe_h) ? period.to_unsafe_h : period.to_h).stringify_keys
       reject_unknown_period_keys(key, attributes)
+      if attributes["relative_range"] == TimeRange::ALL_TIME
+        raise InvalidArgumentError,
+          "#{key} can't be all_time: a comparison needs two periods. Pass start_date and end_date as YYYY-MM-DD."
+      end
+
       resolved_time_range(attributes.symbolize_keys)
     end
 

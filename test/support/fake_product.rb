@@ -6,8 +6,15 @@ module FakeProduct
   Fact = Struct.new(:shop, :at, :amount, :country, :status, :currency, :returned, keyword_init: true)
 
   class << self
+    # A message here makes every reader answer that the shop's data is not ready.
+    attr_accessor :not_ready
+
     def facts = (@facts ||= [])
-    def reset! = @facts = []
+
+    def reset!
+      @facts = []
+      @not_ready = nil
+    end
 
     def record(shop:, at:, amount: 1, country: "MY", status: "completed", currency: nil, returned: false)
       facts << Fact.new(
@@ -17,6 +24,8 @@ module FakeProduct
     end
 
     def facts_for(shop, period)
+      raise PostcoAnalytics::DataNotReadyError, not_ready if not_ready
+
       facts.select { |fact| fact.shop.equal?(shop) && period.cover?(fact.at) }
     end
   end
@@ -131,6 +140,17 @@ module FakeProduct
     end
   end
 
+  # What is open right now, whatever day it was recorded; an open fact expires.
+  class OpenFacts < Facts
+    EXPIRES_AFTER = 160.days
+
+    private
+
+    def rows
+      apply_filters(FakeProduct.facts.select { |fact| fact.shop.equal?(shop) && fact.at <= Time.current && fact.at > EXPIRES_AFTER.ago })
+    end
+  end
+
   # A reader reading a nightly table: its freshness basis is registered on the catalog.
   class Nightly < Facts
     FRESHNESS_BASIS = "nightly_rollup"
@@ -176,6 +196,15 @@ module FakeProduct
       unit: "average",
       dimensions: ["country"],
       reader: Facts.with(aggregate: :average, accepted_filters: ["country"]),
+      all_time: true,
+    ),
+    "fake.open_orders" => definition(
+      title: "Open orders",
+      grains: ["total"],
+      dimensions: ["country"],
+      operations: [:query, :breakdown],
+      reader: OpenFacts.with(accepted_filters: ["country"]),
+      point_in_time: true,
     ),
     "fake.return_rate" => definition(
       title: "Return rate",

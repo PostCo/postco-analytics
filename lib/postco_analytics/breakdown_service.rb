@@ -23,6 +23,7 @@ module PostcoAnalytics
     def call
       metric.supports!(:breakdown, "cannot be broken down.")
       validate_dimension!
+      metric.answers_for!(time_range)
       @filters = FilterSet.new(shop: shop, metric: metric).validate!(@requested_filters || {})
 
       result = query.breakdown(dimension: dimension, limit: resolved_limit)

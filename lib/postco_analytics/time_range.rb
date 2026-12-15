@@ -4,6 +4,7 @@ module PostcoAnalytics
   # Resolves the two mutually exclusive time range forms into one concrete range in the
   # shop's own time zone. Dates, never timestamps.
   class TimeRange
+    ALL_TIME = "all_time"
     RELATIVE_RANGES = [
       "last_7_days",
       "last_30_days",
@@ -18,6 +19,8 @@ module PostcoAnalytics
       "previous_7_days",
       "previous_30_days",
       "previous_90_days",
+      "today",
+      ALL_TIME,
     ].freeze
 
     DATE_FORMAT = /\A\d{4}-\d{2}-\d{2}\z/
@@ -28,7 +31,8 @@ module PostcoAnalytics
       # @param time_zone [String] the shop's IANA zone
       # @param start_date [String, nil] YYYY-MM-DD
       # @param end_date [String, nil] YYYY-MM-DD
-      def resolve(time_zone:, relative_range: nil, start_date: nil, end_date: nil)
+      # @param first_date [Date, nil] where all_time starts
+      def resolve(time_zone:, relative_range: nil, start_date: nil, end_date: nil, first_date: nil)
         raise ArgumentError, "a time zone is required" if time_zone.blank?
 
         explicit = start_date.present? || end_date.present?
@@ -38,7 +42,7 @@ module PostcoAnalytics
         end
 
         if relative_range.present?
-          from_relative(time_zone, relative_range)
+          from_relative(time_zone, relative_range, first_date)
         elsif start_date.present? && end_date.present?
           from_dates(time_zone, start_date, end_date)
         else
@@ -49,22 +53,28 @@ module PostcoAnalytics
 
       private
 
-      def from_relative(time_zone, relative_range)
+      def from_relative(time_zone, relative_range, first_date)
         unless RELATIVE_RANGES.include?(relative_range.to_s)
           raise InvalidArgumentError,
             "Unknown relative_range '#{relative_range}'. Valid values are #{RELATIVE_RANGES.join(", ")}."
         end
 
+        if relative_range.to_s == ALL_TIME && first_date.nil?
+          raise InvalidArgumentError, "all_time isn't available here. Pass start_date and end_date as YYYY-MM-DD."
+        end
+
         Time.use_zone(time_zone) do
           today = Time.zone.today
-          first, last = relative_bounds(relative_range.to_s, today)
+          first, last = relative_bounds(relative_range.to_s, today, first_date)
           new(start_date: first, end_date: last, time_zone: Time.zone.name, relative_range: relative_range.to_s)
         end
       end
 
       # "last_N_days" includes today; "previous_N_days" is the window immediately before it.
-      def relative_bounds(relative_range, today)
+      def relative_bounds(relative_range, today, first_date)
         case relative_range
+        when ALL_TIME then [[first_date, today].min, today]
+        when "today" then [today, today]
         when "last_7_days" then [today - 6, today]
         when "last_30_days" then [today - 29, today]
         when "last_90_days" then [today - 89, today]
@@ -139,7 +149,7 @@ module PostcoAnalytics
     private
 
     def enforce_span!
-      return if days <= Limits::MAX_RANGE_DAYS
+      return if relative_range == ALL_TIME || days <= Limits::MAX_RANGE_DAYS
 
       raise RangeTooLargeError, "Requested range is #{ActiveSupport::NumberHelper.number_to_delimited(days)} days. " \
         "Maximum is #{Limits::MAX_RANGE_DAYS} days. Narrow the range or use a coarser grain."

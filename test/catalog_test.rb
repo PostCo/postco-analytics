@@ -266,4 +266,26 @@ class CatalogTest < Minitest::Test
       PostcoAnalytics::ComparisonService.new(**shared, period_a: range("2026-05-01", "2026-05-31"), period_b: june),
     ].each { |service| assert_equal("offered_at", service.call[:meta][:time_basis]) }
   end
+
+  def test_refuses_a_right_now_figure_that_offers_a_period
+    reader = FakeProduct::OpenFacts.with
+    valid = { reader: reader, point_in_time: true, grains: ["total"], operations: [:query, :breakdown] }
+
+    assert(build({ "fake.open" => FakeProduct.definition(**valid) }))
+    [{ grains: ["total", "day"] }, { operations: [:query, :compare] }, { additive: true }, { all_time: true }].each do |wrong|
+      error = assert_raises(ArgumentError) { build({ "fake.open" => FakeProduct.definition(**valid, **wrong) }) }
+
+      assert_equal(
+        "fake.open: a point_in_time metric takes grains [\"total\"] and no :compare, additive or all_time", error.message,
+      )
+    end
+  end
+
+  def test_refuses_all_time_without_a_data_start
+    error = assert_raises(ArgumentError) do
+      build({ "fake.rating" => FakeProduct.definition(reader: FakeProduct::Facts.with, all_time: true) }, data_start: nil)
+    end
+
+    assert_equal("fake.rating: all_time needs the catalog's data_start", error.message)
+  end
 end
