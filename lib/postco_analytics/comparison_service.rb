@@ -94,7 +94,7 @@ module PostcoAnalytics
         meta: envelope(
           row_count: groups.size,
           truncated: ranked.size > shown.size,
-          empty_reason: data_window.empty_reason(groups.empty?, period_a, period_b),
+          empty_reason: data_window.empty_reason(Value.empty?(totals_a) && Value.empty?(totals_b), period_a, period_b),
         ).to_h,
       }
     end

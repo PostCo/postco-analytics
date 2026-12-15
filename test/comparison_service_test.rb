@@ -204,6 +204,42 @@ class ComparisonServiceTest < Minitest::Test
     assert_equal(plain[:data].slice(:period_a, :period_b, :absolute_change, :relative_change), split[:data].slice(:period_a, :period_b, :absolute_change, :relative_change))
   end
 
+  def test_a_split_whose_rows_are_all_blank_is_not_reported_as_no_data
+    FakeProduct.record(shop: shop, at: at("2026-05-10 10:00"), country: nil, amount: 5_000)
+    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), country: "", amount: 10_000)
+    split = compare("fake.revenue", period_a: may, period_b: june, dimension: "country")
+
+    assert_empty(split[:data][:groups])
+    assert_equal(5_000, split[:data][:period_a][:value])
+    assert_equal(10_000, split[:data][:period_b][:value])
+    assert_equal(0, split[:meta][:row_count])
+    assert_nil(split[:meta][:empty_reason])
+  end
+
+  def test_a_split_of_two_empty_periods_reports_no_data
+    FakeProduct.record(shop: shop, at: at("2026-04-02 10:00"))
+    split = compare("fake.revenue", period_a: may, period_b: june, dimension: "country")
+
+    assert_empty(split[:data][:groups])
+    assert_equal("no_data", split[:meta][:empty_reason])
+  end
+
+  def test_a_split_with_data_in_one_period_matches_the_unsplit_comparison
+    FakeProduct.record(shop: shop, at: at("2026-04-02 10:00"))
+
+    ["2026-05-10 10:00", "2026-06-10 10:00"].each do |time|
+      FakeProduct.record(shop: shop, at: at(time), country: nil)
+      split = compare("fake.orders", period_a: may, period_b: june, dimension: "country")
+      plain = compare("fake.orders", period_a: may, period_b: june)
+      headline = [:period_a, :period_b, :absolute_change, :relative_change]
+
+      assert_equal(plain[:data].slice(*headline), split[:data].slice(*headline))
+      assert_nil(plain[:meta][:empty_reason])
+      assert_nil(split[:meta][:empty_reason])
+      FakeProduct.facts.pop
+    end
+  end
+
   # As Tapir does for any zero base: the absolute change is shown, the relative change is not.
   def test_an_average_compared_with_a_period_without_orders_changes_from_zero
     FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), amount: 3_000)
