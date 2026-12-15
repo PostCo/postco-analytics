@@ -49,7 +49,7 @@ module PostcoAnalytics
         effective_range: @effective_range || @time_range.to_h,
         grain: @grain,
         as_of: Time.current.utc.iso8601,
-        freshness: @metric.freshness,
+        freshness: @metric.freshness(@shop),
         row_count: @row_count,
         truncated: @truncated,
         suppressed_groups: @suppressed_groups,

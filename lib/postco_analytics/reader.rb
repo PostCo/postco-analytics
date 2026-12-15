@@ -90,7 +90,7 @@ module PostcoAnalytics
           time_range: time_range,
           grain: grain,
           week_start: metric.catalog.week_start,
-          zero: metric.ratio? ? Fraction.zero : 0,
+          zero: metric.zero,
         )
       end
 

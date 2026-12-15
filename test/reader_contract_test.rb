@@ -17,12 +17,18 @@ class ReaderContractTest < Minitest::Test
     FakeProduct::Shop.new(id: rand(1_000_000), time_zone: time_zone, currency: "MYR")
   end
 
-  def reader_contract_seed(metric, shop, at:)
-    FakeProduct.record(shop: shop, at: at, amount: 1_500, returned: true)
+  def reader_contract_seed_blank(metric, dimension, shop, at:)
+    return if dimension == "status"
+
+    reader_contract_seed(metric, shop, at: at, country: nil)
+  end
+
+  def reader_contract_seed(metric, shop, at:, **options)
+    FakeProduct.record(shop: shop, at: at, amount: 1_500, returned: true, **options)
 
     case metric.key
     when "fake.revenue" then 1_500
-    when "fake.average_order" then PostcoAnalytics::Fraction.new(numerator: 1_500, denominator: 1)
+    when "fake.average_order", "fake.rating" then PostcoAnalytics::Fraction.new(numerator: 1_500, denominator: 1)
     when "fake.return_rate" then PostcoAnalytics::Fraction.new(numerator: 1, denominator: 1)
     else 1
     end
@@ -158,6 +164,50 @@ class ReaderContractCatchesTest < Minitest::Test
 
     refute(result.passed?)
     assert_match(/fake.ignores_filters: filter country kept a fact it should drop/, result.failures.first.message)
+  end
+
+  # Its data_start follows another metric, so this one's earlier facts are left out of all_time.
+  class LateDataStart < ReaderContractTest
+    def reader_contract_catalog
+      @reader_contract_catalog ||= FakeProduct.catalog(
+        definitions: { "fake.requests" => FakeProduct.definition(operations: [:query], reader: FakeProduct::Facts.with, all_time: true) },
+        data_start: ->(_shop, time_zone:) { DAY + 1 },
+      )
+    end
+  end
+
+  Minitest::Runnable.runnables.delete(LateDataStart)
+
+  def test_a_data_start_later_than_a_metrics_first_fact_fails_the_all_time_check
+    result = LateDataStart.new("test_reader_contract_all_time_reaches_the_metrics_first_fact").run
+
+    refute(result.passed?)
+    assert_match(/fake.requests: data_start is later than its first fact/, result.failures.first.message)
+  end
+
+  # Files a blank country under a made-up label.
+  class LabelsBlanks < FakeProduct::Facts
+    def breakdown(dimension:)
+      groups, attributes = super
+      [groups.transform_keys { |label| label || "Unknown" }, attributes]
+    end
+  end
+
+  class BlankLabeller < ReaderContractTest
+    def reader_contract_catalog
+      @reader_contract_catalog ||= FakeProduct.catalog(
+        definitions: { "fake.orders" => FakeProduct.definition(dimensions: ["country"], reader: LabelsBlanks.with) },
+      )
+    end
+  end
+
+  Minitest::Runnable.runnables.delete(BlankLabeller)
+
+  def test_a_blank_fact_given_a_group_fails_the_blank_check
+    result = BlankLabeller.new("test_reader_contract_keeps_a_blank_fact_in_the_headline_only").run
+
+    refute(result.passed?)
+    assert_match(/fake.orders: a fact with no country landed in a group/, result.failures.first.message)
   end
 
   def test_the_same_reader_still_passes_the_checks_it_does_not_break

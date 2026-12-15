@@ -3,11 +3,11 @@
 module PostcoAnalytics
   # Draws the five endpoints inside the product's routes, pointing at its controller.
   #
-  #   namespace :analytics, defaults: { format: :json } do
-  #     namespace :v1 do
-  #       PostcoAnalytics::Routes.draw(self, controller: "analytics")
-  #     end
+  #   namespace :mcp do # serves Mcp::AnalyticsController at /mcp/analytics/...
+  #     scope("analytics", as: "analytics") { PostcoAnalytics::Routes.draw(self, controller: "analytics") }
   #   end
+  #
+  # A `namespace :analytics` there would look for Mcp::Analytics::AnalyticsController.
   module Routes
     module_function
 

@@ -128,6 +128,48 @@ class ControllerTest < Minitest::Test
     )
   end
 
+  def test_names_the_argument_the_type_it_should_be_and_the_type_sent
+    valid = { metric: "fake.orders", dimension: "country", **june }
+
+    {
+      ["query", { **june, metric: 7 }] => "metric must be a string, got a number.",
+      ["query", { **valid.except(:dimension), grain: ["day"] }] => "grain must be a string, got a list.",
+      ["query", { metric: "fake.orders", relative_range: { x: 1 } }] => "relative_range must be a string, got an object.",
+      ["breakdown", { **valid, limit: [5] }] => "limit must be a whole number, got a list.",
+      ["breakdown", { **valid, limit: true }] => "limit must be a whole number, got a boolean.",
+      ["query", { metric: "fake.orders", **june, filters: { country: [["MY"]] } }] => "filters.country must be a list of strings.",
+      ["compare", { metric: "fake.orders", period_a: "last_7_days", period_b: june }] =>
+        "period_a must be an object with a relative_range, or a start_date and end_date, got a string.",
+      ["compare", { metric: "fake.orders", period_a: june, period_b: { relative_range: 7 } }] =>
+        "period_b.relative_range must be a string, got a number.",
+    }.each do |(operation, params), message|
+      status, body = request("POST", "/v1/#{operation}", params)
+
+      assert_equal([400, "invalid_argument", message], [status, *body[:error].values_at(:code, :message)])
+    end
+  end
+
+  def test_still_answers_the_loose_arguments_it_always_took
+    valid = { metric: "fake.orders", **june }
+
+    [
+      ["breakdown", { **valid, dimension: "country", limit: "5" }],
+      ["breakdown", { **valid, dimension: "country", limit: 5.0 }],
+      ["breakdown", { **valid, dimension: "country", limit: "" }],
+      ["query", { **valid, filters: [] }],
+      ["query", { **valid, grain: nil, filters: nil, relative_range: "" }],
+      ["query", { **valid, filters: { country: "MY" } }],
+      ["compare", { metric: "fake.orders", period_a: { start_date: "2026-05-01", end_date: "2026-05-31" }, period_b: june, limit: nil, dimension: nil }],
+      ["compare", { metric: "fake.orders", period_a: { start_date: "2026-05-01", end_date: "2026-05-31" }, period_b: june, limit: [5] }],
+    ].each { |operation, params| assert_equal(200, request("POST", "/v1/#{operation}", params).first, params.inspect) }
+  end
+
+  def test_refuses_a_class_of_the_wrong_type
+    status, body = request("GET", "/v1/metrics?class[]=aggregate")
+
+    assert_equal([400, "class must be a string, got a list."], [status, body[:error][:message]])
+  end
+
   def test_requires_a_metric
     status, body = request("POST", "/v1/query", june)
 
@@ -182,6 +224,99 @@ class ControllerTest < Minitest::Test
 
     assert_equal(400, status)
     assert_equal("range_too_large", body[:error][:code])
+  end
+
+  def test_a_reader_can_say_the_shops_data_is_not_ready
+    message = "Sales need the store's orders connected."
+    FakeProduct.not_ready = message
+    status, body = request("POST", "/v1/query", { metric: "fake.orders", **june })
+
+    assert_equal(409, status)
+    assert_equal({ code: "data_not_ready", message: message, correlation_id: "req-1" }, body[:error])
+  end
+
+  def test_answers_all_time_from_the_shops_first_data
+    FakeProduct.record(shop: SHOP, at: Time.utc(2020, 1, 10))
+    FakeProduct.record(shop: SHOP, at: Time.utc(2026, 6, 10))
+    travel_to(Time.utc(2026, 8, 1)) do
+      status, body = request("POST", "/v1/query", { metric: "fake.rating", relative_range: "all_time", grain: "month" })
+
+      assert_equal(200, status)
+      assert_equal({ start: "2020-01-10", end: "2026-08-01" }, body[:meta][:effective_range])
+      assert_equal(80, body[:data][:series].size)
+      status, body = request("POST", "/v1/breakdown", { metric: "fake.rating", relative_range: "all_time", dimension: "country" })
+
+      assert_equal([200, "1.0"], [status, body[:data][:groups].first[:formatted]])
+    end
+  end
+
+  def test_all_time_for_a_shop_without_data_is_empty
+    status, body = request("POST", "/v1/query", { metric: "fake.rating", relative_range: "all_time" })
+
+    assert_equal([200, "range_before_onboarding"], [status, body[:meta][:empty_reason]])
+  end
+
+  def test_all_time_keeps_the_series_cap
+    FakeProduct.record(shop: SHOP, at: Time.utc(2020, 1, 10))
+    status, body = request("POST", "/v1/query", { metric: "fake.rating", relative_range: "all_time", grain: "day" })
+
+    assert_equal([400, "range_too_large"], [status, body[:error][:code]])
+  end
+
+  def test_refuses_all_time_where_it_is_not_offered
+    _, body = request("POST", "/v1/query", { metric: "fake.orders", relative_range: "all_time" })
+
+    assert_equal("Metric 'fake.orders' doesn't offer all_time. Pass start_date and end_date as YYYY-MM-DD.", body[:error][:message])
+  end
+
+  def test_refuses_all_time_in_a_comparison
+    status, body = request("POST", "/v1/compare", { metric: "fake.rating", period_a: { relative_range: "all_time" }, period_b: june })
+
+    assert_equal(400, status)
+    assert_equal("period_a can't be all_time: a comparison needs two periods. Pass start_date and end_date as YYYY-MM-DD.", body[:error][:message])
+  end
+
+  def test_answers_a_figure_for_right_now
+    FakeProduct.record(shop: SHOP, at: Time.utc(2026, 1, 10))
+    travel_to(Time.utc(2026, 6, 10, 20)) do # already the 11th in the shop's zone
+      [{ relative_range: "today" }, { start_date: "2026-06-11", end_date: "2026-06-11" }].each do |range|
+        [["query", {}], ["breakdown", { dimension: "country" }]].each do |operation, own|
+          status, body = request("POST", "/v1/#{operation}", { metric: "fake.open_orders", **own, **range })
+
+          assert_equal(200, status)
+          assert_equal({ start: "2026-06-11", end: "2026-06-11" }, body[:meta][:effective_range])
+          assert_equal(1, (body[:data][:total] || body[:data][:groups].first)[:value])
+        end
+      end
+    end
+  end
+
+  def test_refuses_any_other_day_for_a_figure_for_right_now
+    travel_to(Time.utc(2026, 6, 10, 20)) do
+      [{ relative_range: "last_7_days" }, { start_date: "2026-06-10", end_date: "2026-06-10" }].each do |range|
+        [["query", {}], ["breakdown", { dimension: "country" }]].each do |operation, own|
+          status, body = request("POST", "/v1/#{operation}", { metric: "fake.open_orders", **own, **range })
+
+          assert_equal(400, status)
+          assert_equal(
+            "Metric 'fake.open_orders' is a figure for right now. Pass start_date and end_date as today's date, 2026-06-11.",
+            body[:error][:message],
+          )
+        end
+      end
+    end
+  end
+
+  # Present only where true, so every other metric's description is as it was.
+  def test_describes_and_lists_what_a_metric_offers_beyond_a_period
+    described = ["fake.open_orders", "fake.rating", "fake.orders"].map { |key| request("GET", "/v1/metrics/#{key}").last[:data] }
+    listed = request("GET", "/v1/metrics").last[:data][:metrics].to_h { |metric| [metric[:key], metric] }
+
+    [described, described.map { |metric| listed.fetch(metric[:key]) }].each do |open_orders, rating, orders|
+      assert_equal({ point_in_time: true }, open_orders.slice(:point_in_time, :all_time))
+      assert_equal({ all_time: true }, rating.slice(:point_in_time, :all_time))
+      assert_empty(orders.slice(:point_in_time, :all_time))
+    end
   end
 
   def test_refuses_a_response_over_the_size_cap

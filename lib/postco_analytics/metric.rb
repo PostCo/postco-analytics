@@ -22,6 +22,8 @@ module PostcoAnalytics
       :filters,
       :operations,
       :freshness,
+      :point_in_time,
+      :all_time,
     ].freeze
 
     attr_reader :key,
@@ -53,7 +55,10 @@ module PostcoAnalytics
       grains:,
       operations:,
       reader: nil,
-      additive: false
+      additive: false,
+      time_basis: nil,
+      point_in_time: false,
+      all_time: false
     )
       @key = key
       @catalog = catalog
@@ -69,6 +74,9 @@ module PostcoAnalytics
       @operations = operations
       @reader = reader
       @additive = additive
+      @time_basis = time_basis
+      @point_in_time = point_in_time
+      @all_time = all_time
       # The reader family knows how to apply a filter; the metric declares which it accepts.
       @filters = reader&.accepted_filters || []
 
@@ -77,9 +85,19 @@ module PostcoAnalytics
 
     def money? = unit == "minor_currency_units"
     def ratio? = unit == "ratio"
+    def average? = unit == "average"
 
     # Whether a day-grain series adds up to the total. Read only by the reader contract tests.
     def additive? = @additive
+
+    # A figure for right now, such as points held: it has no history, so it answers today only.
+    def point_in_time? = @point_in_time
+
+    # Whether it answers relative_range all_time, from the catalog's data_start.
+    def all_time? = @all_time
+
+    # What no rows at all give.
+    def zero = ratio? || average? ? Fraction.zero : 0
 
     def freshness_basis
       reader&.freshness_basis || Freshness::LIVE
@@ -110,11 +128,26 @@ module PostcoAnalytics
       raise InvalidArgumentError, "Metric '#{key}' #{refusal}"
     end
 
+    # The ranges only some metrics take: all_time where offered, and nothing but today for a
+    # figure for right now.
+    def answers_for!(time_range)
+      if time_range.all_time? && !all_time?
+        raise InvalidArgumentError, "Metric '#{key}' doesn't offer all_time. Pass start_date and end_date as YYYY-MM-DD."
+      end
+      return unless point_in_time?
+
+      today = Time.use_zone(time_range.time_zone) { Time.zone.today }
+      return if time_range.start_date == today && time_range.end_date == today
+
+      raise InvalidArgumentError,
+        "Metric '#{key}' is a figure for right now. Pass start_date and end_date as today's date, #{today}."
+    end
+
     def supports_grain?(grain)
       grains.include?(grain)
     end
 
-    # What describe_metric answers. The listing is sliced out of this, so a field both carry reads the same.
+    # What describe_metric answers; point_in_time and all_time appear only where true. The listing is sliced out of this, so a field both carry reads the same.
     def to_description(shop:)
       {
         key: key,
@@ -123,7 +156,7 @@ module PostcoAnalytics
         description: description,
         includes: includes,
         excludes: excludes,
-        time_basis: catalog.time_basis_for(shop),
+        time_basis: time_basis_for(shop),
         unit: unit,
         currency: money? ? catalog.currency_for(shop) : nil,
         class: data_class,
@@ -134,7 +167,8 @@ module PostcoAnalytics
         operations: available_operations.map(&:to_s),
         unavailable_operations: unavailable_operations.map(&:to_s),
         definition_version: catalog.definition_version,
-        freshness: freshness,
+        freshness: freshness(shop),
+        **{ point_in_time: point_in_time?, all_time: all_time? }.select { |_name, offered| offered },
       }
     end
 
@@ -147,9 +181,11 @@ module PostcoAnalytics
       dimensions & catalog.sensitive_dimensions
     end
 
-    def freshness
-      { basis: freshness_basis, **catalog.staleness(freshness_basis) }
+    def freshness(shop)
+      { basis: freshness_basis, **catalog.staleness(freshness_basis, shop) }
     end
+
+    def time_basis_for(shop) = @time_basis || catalog.time_basis_for(shop)
 
     private
 
@@ -173,6 +209,10 @@ module PostcoAnalytics
         raise ArgumentError, "#{key}: unknown unit #{unit.inspect} — known units are #{Value::UNITS.join(", ")}"
       end
 
+      unless @time_basis.nil? || @time_basis.is_a?(String)
+        raise ArgumentError, "#{key}: time_basis is the name of a timestamp, as text; got #{@time_basis.inspect}"
+      end
+
       if (operations & AGGREGATE_OPERATIONS).any? && reader.nil?
         raise ArgumentError, "#{key}: #{(operations & AGGREGATE_OPERATIONS).join(", ")} need a reader"
       end
@@ -182,6 +222,17 @@ module PostcoAnalytics
         raise ArgumentError, "#{key}: its reader cannot break down by #{unknown.join(", ")}"
       end
 
+      { point_in_time: @point_in_time, all_time: @all_time }.each do |flag, value|
+        next if [true, false].include?(value)
+
+        raise ArgumentError, "#{key}: #{flag} must be true or false, got #{value.inspect}"
+      end
+
+      if point_in_time? && (grains != ["total"] || operations.include?(:compare) || additive? || all_time?)
+        raise ArgumentError, "#{key}: a point_in_time metric takes grains [\"total\"] and no :compare, additive or all_time"
+      end
+
+      raise ArgumentError, "#{key}: an average is not additive" if average? && additive?
       return unless ratio?
 
       raise ArgumentError, "#{key}: a ratio cannot be compared across periods; drop :compare" if operations.include?(:compare)

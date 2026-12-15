@@ -122,7 +122,9 @@ class QueryServiceTest < Minitest::Test
   end
 
   def test_reports_no_data_without_a_data_start
-    catalog = FakeProduct.catalog(data_start: nil, data_start_name: nil)
+    catalog = FakeProduct.catalog(
+      definitions: FakeProduct::DEFINITIONS.slice("fake.orders"), data_start: nil, data_start_name: nil,
+    )
     result = PostcoAnalytics::QueryService.new(
       shop: shop, metric: catalog.fetch("fake.orders"), time_range: june, correlation_id: "req-1",
     ).call
@@ -194,5 +196,32 @@ class QueryServiceTest < Minitest::Test
 
     assert(result[:data][:series].all? { |point| point[:value].zero? })
     assert_equal("no_data", result[:meta][:empty_reason])
+  end
+
+  def test_a_plain_average_series_divides_each_bucket_and_leaves_quiet_ones_empty
+    [["2026-04-10 10:00", 5], ["2026-04-20 10:00", 4], ["2026-06-10 10:00", 3]].each do |local, stars|
+      FakeProduct.record(shop: shop, at: at(local), amount: stars)
+    end
+    result = query("fake.rating", time_range: range("2026-04-01", "2026-06-30"), grain: "month")
+
+    assert_equal(["4.5", nil, "3.0"], result[:data][:series].map { |point| point[:formatted] })
+  end
+
+  def test_a_plain_average_over_a_quiet_range_has_no_figure
+    FakeProduct.record(shop: shop, at: at("2026-05-20 10:00"), amount: 5)
+    result = query("fake.rating")
+
+    assert_equal({ value: nil, formatted: nil, currency: nil, exponent: 1 }, result[:data][:total])
+    assert_equal("no_data", result[:meta][:empty_reason])
+  end
+
+  def test_refuses_all_time_on_a_metric_that_does_not_offer_it
+    all_time = PostcoAnalytics::TimeRange.resolve(time_zone: ZONE, relative_range: "all_time", first_date: Date.new(2020, 1, 1))
+
+    ["total", "day"].each do |grain|
+      error = assert_raises(PostcoAnalytics::InvalidArgumentError) { query("fake.orders", time_range: all_time, grain: grain) }
+
+      assert_match(/\AMetric 'fake.orders' doesn't offer all_time/, error.message)
+    end
   end
 end

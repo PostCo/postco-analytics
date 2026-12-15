@@ -15,6 +15,12 @@ module PostcoAnalytics
     extend ActiveSupport::Concern
 
     PERIOD_KEYS = ["relative_range", "start_date", "end_date"].freeze
+    # EndpointContract sends each of these in the wrong type.
+    ARGUMENTS = {
+      query: ["metric", *PERIOD_KEYS, "grain", "filters"].freeze,
+      breakdown: ["metric", *PERIOD_KEYS, "dimension", "limit", "filters"].freeze,
+      compare: ["metric", "period_a", "period_b", "dimension", "limit", "filters"].freeze,
+    }.freeze
 
     included do
       # Rails would wrap a JSON body under a key named after the controller, which breaks the
@@ -29,7 +35,7 @@ module PostcoAnalytics
     def list_metrics
       reject_unknown_arguments("class")
 
-      metrics = analytics_catalog.by_class(params[:class]).select { |metric| analytics_metric_listed?(metric) }
+      metrics = analytics_catalog.by_class(text_argument(:class)).select { |metric| analytics_metric_listed?(metric) }
 
       render_analytics(
         data: { metrics: metrics.map { |metric| metric.to_summary(shop: analytics_shop) } },
@@ -62,14 +68,14 @@ module PostcoAnalytics
 
     # POST query
     def query_metric
-      reject_unknown_arguments(["metric", "relative_range", "start_date", "end_date", "grain", "filters"])
+      reject_unknown_arguments(ARGUMENTS.fetch(:query))
 
       render_analytics(
         QueryService.new(
           shop: analytics_shop,
           metric: resolved_metric,
           time_range: resolved_time_range(params),
-          grain: params[:grain],
+          grain: text_argument(:grain),
           filters: permitted_filters,
           correlation_id: correlation_id,
         ).call,
@@ -78,15 +84,15 @@ module PostcoAnalytics
 
     # POST breakdown
     def breakdown_metric
-      reject_unknown_arguments(["metric", "relative_range", "start_date", "end_date", "dimension", "limit", "filters"])
+      reject_unknown_arguments(ARGUMENTS.fetch(:breakdown))
 
       render_analytics(
         BreakdownService.new(
           shop: analytics_shop,
           metric: resolved_metric,
           time_range: resolved_time_range(params),
-          dimension: params.require(:dimension),
-          limit: params[:limit],
+          dimension: text_argument(:dimension) || params.require(:dimension),
+          limit: limit_argument,
           filters: permitted_filters,
           correlation_id: correlation_id,
         ).call,
@@ -95,7 +101,7 @@ module PostcoAnalytics
 
     # POST compare
     def compare_periods
-      reject_unknown_arguments(["metric", "period_a", "period_b", "dimension", "limit", "filters"])
+      reject_unknown_arguments(ARGUMENTS.fetch(:compare))
 
       render_analytics(
         ComparisonService.new(
@@ -103,8 +109,8 @@ module PostcoAnalytics
           metric: resolved_metric,
           period_a: resolved_period(:period_a),
           period_b: resolved_period(:period_b),
-          dimension: params[:dimension],
-          limit: params[:limit],
+          dimension: text_argument(:dimension),
+          limit: params[:dimension].present? ? limit_argument : nil, # unread without a split
           filters: permitted_filters,
           correlation_id: correlation_id,
         ).call,
@@ -128,9 +134,22 @@ module PostcoAnalytics
     end
 
     def render_analytics_error(exception)
+      hand_refusal_to_mcp_audit(exception)
       payload = exception.as_json
       payload[:error][:correlation_id] ||= correlation_id
       render(json: payload, status: exception.http_status)
+    end
+
+    # postco_mcp_resource audits @mcp_error, and reads a code only from its own error class. A
+    # refusal rescued here never reaches it, so without this it would be audited as a success.
+    def hand_refusal_to_mcp_audit(exception)
+      return unless defined?(PostcoMcpResource::Controller) && is_a?(PostcoMcpResource::Controller)
+
+      @mcp_error = PostcoMcpResource::Error.new(
+        exception.message,
+        code: exception.error_code,
+        http_status: Rack::Utils.status_code(exception.http_status),
+      )
     end
 
     def render_analytics_parameter_missing(exception)
@@ -157,20 +176,67 @@ module PostcoAnalytics
       end
 
       hash = raw.respond_to?(:to_unsafe_h) ? raw.to_unsafe_h : raw
-      hash.to_h { |key, values| [key.to_s, Array.wrap(values).map(&:to_s)] }
+      hash.to_h do |key, values|
+        values = Array.wrap(values)
+        if values.any? { |value| value.is_a?(Array) || value.is_a?(Hash) }
+          raise InvalidArgumentError, "filters.#{key} must be a list of strings."
+        end
+
+        [key.to_s, values.map(&:to_s)]
+      end
+    end
+
+    # A blank value counts as not sent, whatever its type.
+    def text_argument(name, source = params, label = name)
+      value = source[name]
+      return if value.blank?
+      return value if value.is_a?(String)
+
+      raise InvalidArgumentError, "#{label} must be a string, got #{json_type(value)}."
+    end
+
+    def limit_argument
+      value = params[:limit]
+      return if value.blank?
+      return value if value.is_a?(String) || (value.is_a?(Numeric) && value.finite?)
+
+      raise InvalidArgumentError, "limit must be a whole number, got #{json_type(value)}."
+    end
+
+    def json_type(value)
+      case value
+      when String then "a string"
+      when Numeric then "a number"
+      when true, false then "a boolean"
+      when Array then "a list"
+      else "an object"
+      end
     end
 
     def resolved_metric
-      analytics_catalog.fetch(params.require(:metric)).tap { |metric| authorize_analytics_metric!(metric) }
+      analytics_catalog.fetch(text_argument(:metric) || params.require(:metric)).tap { |metric| authorize_analytics_metric!(metric) }
     end
 
-    def resolved_time_range(source)
+    # @param within [Symbol, nil] the period these arguments are nested in
+    def resolved_time_range(source, within: nil)
+      relative_range, start_date, end_date = PERIOD_KEYS.map do |key|
+        text_argument(key, source, [within, key].compact.join("."))
+      end
+      time_zone = analytics_catalog.time_zone_for(analytics_shop)
+
       TimeRange.resolve(
-        time_zone: analytics_catalog.time_zone_for(analytics_shop),
-        relative_range: source[:relative_range],
-        start_date: source[:start_date],
-        end_date: source[:end_date],
+        time_zone: time_zone,
+        first_date: relative_range == TimeRange::ALL_TIME ? all_time_start(time_zone) : nil,
+        relative_range: relative_range,
+        start_date: start_date,
+        end_date: end_date,
       )
+    end
+
+    # Today for a shop with no data yet, which answers as empty.
+    def all_time_start(time_zone)
+      window = DataWindow.new(shop: analytics_shop, catalog: analytics_catalog, time_zone: time_zone)
+      window.first_date || window.today
     end
 
     def resolved_period(key)
@@ -182,9 +248,14 @@ module PostcoAnalytics
             "and end_date as YYYY-MM-DD."
       end
 
-      attributes = (period.respond_to?(:to_unsafe_h) ? period.to_unsafe_h : period.to_h).stringify_keys
+      unless period.respond_to?(:to_unsafe_h)
+        raise InvalidArgumentError,
+          "#{key} must be an object with a relative_range, or a start_date and end_date, got #{json_type(period)}."
+      end
+
+      attributes = period.to_unsafe_h
       reject_unknown_period_keys(key, attributes)
-      resolved_time_range(attributes.symbolize_keys)
+      resolved_time_range(attributes, within: key)
     end
 
     # The top-level guard only sees top-level keys, so nested period arguments go here.

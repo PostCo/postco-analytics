@@ -29,6 +29,7 @@ module PostcoAnalytics
     # The operation, then this operation's own arguments, then the filters.
     def call
       metric.supports!(:compare, "cannot be compared across periods.")
+      refuse_all_time!
       validate_dimension!
       validate_period_order!
       @filters = FilterSet.new(shop: shop, metric: metric).validate!(@requested_filters || {})
@@ -41,10 +42,8 @@ module PostcoAnalytics
     attr_reader :shop, :metric, :period_a, :period_b, :dimension, :filters
 
     def total_comparison
-      raw_a = query_for(period_a).total
-      raw_b = query_for(period_b).total
-      a = integer(raw_a)
-      b = integer(raw_b)
+      a = query_for(period_a).total
+      b = query_for(period_b).total
 
       {
         data: {
@@ -55,7 +54,7 @@ module PostcoAnalytics
         },
         meta: envelope(
           row_count: 1,
-          empty_reason: data_window.empty_reason(Value.empty?(raw_a) && Value.empty?(raw_b), period_a, period_b),
+          empty_reason: data_window.empty_reason(Value.empty?(a) && Value.empty?(b), period_a, period_b),
         ).to_h,
       }
     end
@@ -67,41 +66,45 @@ module PostcoAnalytics
 
       # Ranked by the later period.
       ranked = labels.sort_by do |label|
-        [-integer(groups_b.fetch(label, 0)), -integer(groups_a.fetch(label, 0)), label]
+        [-integer(groups_b.fetch(label, metric.zero)), -integer(groups_a.fetch(label, metric.zero)), label]
       end
       shown = ranked.first(resolved_limit)
 
       groups = shown.map do |label|
-        a = groups_a.fetch(label, 0)
-        b = groups_b.fetch(label, 0)
-        { group: label, period_a: value(a), period_b: value(b), **change(integer(a), integer(b)) }
+        a = groups_a.fetch(label, metric.zero)
+        b = groups_b.fetch(label, metric.zero)
+        { group: label, period_a: value(a), period_b: value(b), **change(a, b) }
       end
 
       # The metric's own total, never the sum of the groups: groups may overlap, leave out rows
-      # with a blank value, or stop at the group cap. A split never changes the headline.
+      # with a blank value. A split never changes the headline.
       totals_a = query_for(period_a).total
       totals_b = query_for(period_b).total
+      # Rows can be missing from every group, and groups can cancel out to a zero total.
+      empty = groups.empty? && Value.empty?(totals_a) && Value.empty?(totals_b)
 
       {
         data: {
           dimension: dimension,
           period_a: side(period_a, totals_a),
           period_b: side(period_b, totals_b),
-          **change(integer(totals_a), integer(totals_b)),
+          **change(totals_a, totals_b),
           groups: groups,
           comparability_note: comparability_note,
         },
         meta: envelope(
           row_count: groups.size,
           truncated: ranked.size > shown.size,
-          empty_reason: data_window.empty_reason(groups.empty?, period_a, period_b),
+          empty_reason: data_window.empty_reason(empty, period_a, period_b),
         ).to_h,
       }
     end
 
+    # Every group, since one cut from a single period would read as zero there. The limit applies
+    # once both periods are ranked together.
     def grouped(period)
       query_for(period)
-        .breakdown(dimension: dimension, limit: Limits::MAX_BREAKDOWN_GROUPS)[:groups]
+        .breakdown(dimension: dimension, limit: nil)[:groups]
         .to_h { |group| [group[:group], group[:amount]] }
     end
 
@@ -146,13 +149,20 @@ module PostcoAnalytics
       ).summary.presence || codes.sort.join(" and ")
     end
 
-    # Signed base, as Tapir has always reported it. Null rather than infinite when the earlier period is zero.
-    def change(a, b)
-      absolute = b - a
-      relative = a.zero? ? nil : (absolute.to_f / a).round(4)
+    # Over the size of the earlier period, so a rise from a negative figure is positive. Null rather
+    # than infinite when the earlier period is zero.
+    def change(raw_a, raw_b)
+      # An average over no rows is no average at all, so there is nothing to change from or to.
+      if metric.average? && (Value.empty?(raw_a) || Value.empty?(raw_b))
+        return { absolute_change: nil, relative_change: nil, relative_change_formatted: nil }
+      end
+
+      a = integer(raw_a)
+      absolute = integer(raw_b) - a
+      relative = a.zero? ? nil : (absolute.to_f / a.abs).round(4)
 
       {
-        absolute_change: value(absolute),
+        absolute_change: Value.encode_whole(absolute, unit: metric.unit, currency: money_currency),
         relative_change: relative,
         relative_change_formatted: relative.nil? ? nil : format("%+.1f%%", relative * 100),
       }
@@ -173,7 +183,7 @@ module PostcoAnalytics
         shop: shop,
         metric: metric,
         time_range: period_b,
-        time_basis: metric.catalog.time_basis_for(shop),
+        time_basis: metric.time_basis_for(shop),
         correlation_id: @correlation_id,
         grain: "total",
         currency: money_currency,
@@ -195,6 +205,14 @@ module PostcoAnalytics
     # Period B's zone, which is the one the envelope reports as `time_zone`.
     def data_window
       @data_window ||= DataWindow.new(shop: shop, catalog: metric.catalog, time_zone: period_b.time_zone)
+    end
+
+    def refuse_all_time!
+      name = { period_a: period_a, period_b: period_b }.find { |_name, period| period.all_time? }&.first
+      return if name.nil?
+
+      raise InvalidArgumentError,
+        "#{name} can't be all_time: a comparison needs two periods. Pass start_date and end_date as YYYY-MM-DD."
     end
 
     def validate_dimension!

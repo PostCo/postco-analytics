@@ -103,4 +103,31 @@ class TimeRangeTest < Minitest::Test
     assert_equal(3, range.points_for("month"))
     assert_equal(1, range.points_for("total"))
   end
+
+  def test_today_is_the_shops_day
+    travel_to(Time.utc(2026, 6, 10, 20)) do
+      assert_equal({ start: "2026-06-11", end: "2026-06-11" }, resolve(relative_range: "today").to_h)
+    end
+  end
+
+  def test_all_time_runs_from_the_first_date_past_the_cap
+    travel_to(Time.utc(2026, 6, 10)) do
+      range = resolve(relative_range: "all_time", first_date: Date.new(2019, 2, 3))
+
+      assert_equal({ start: "2019-02-03", end: "2026-06-10" }, range.to_h)
+    end
+  end
+
+  def test_all_time_refuses_to_guess_a_first_date
+    error = assert_raises(PostcoAnalytics::InvalidArgumentError) { resolve(relative_range: "all_time") }
+
+    assert_equal("all_time isn't available here. Pass start_date and end_date as YYYY-MM-DD.", error.message)
+  end
+
+  # Tapir works out these dates itself from this list, so it holds only the ranges it knows.
+  def test_the_shared_list_of_relative_ranges_is_unchanged
+    assert_equal(13, TimeRange::RELATIVE_RANGES.size)
+    refute_includes(TimeRange::RELATIVE_RANGES, "today")
+    refute_includes(TimeRange::RELATIVE_RANGES, "all_time")
+  end
 end

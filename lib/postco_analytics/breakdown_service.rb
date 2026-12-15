@@ -19,9 +19,10 @@ module PostcoAnalytics
       @requested_filters = filters
     end
 
-    # The operation, then this operation's own argument, then the filters.
+    # The operation, then the range, then this operation's own argument, then the filters.
     def call
       metric.supports!(:breakdown, "cannot be broken down.")
+      metric.answers_for!(time_range)
       validate_dimension!
       @filters = FilterSet.new(shop: shop, metric: metric).validate!(@requested_filters || {})
 
@@ -98,7 +99,7 @@ module PostcoAnalytics
         shop: shop,
         metric: metric,
         time_range: time_range,
-        time_basis: metric.catalog.time_basis_for(shop),
+        time_basis: metric.time_basis_for(shop),
         correlation_id: @correlation_id,
         grain: "total",
         currency: money_currency,

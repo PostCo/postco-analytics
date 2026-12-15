@@ -50,14 +50,19 @@ class ComparisonServiceTest < Minitest::Test
     assert_nil(result[:data][:relative_change_formatted])
   end
 
-  # Tapir divides by the signed base: from -100 to +100 reads as -200%.
-  def test_keeps_the_signed_base_when_the_earlier_period_is_negative
-    FakeProduct.record(shop: shop, at: at("2026-05-10 10:00"), amount: -100)
-    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), amount: 100)
-    result = compare("fake.revenue", period_a: may, period_b: june)
+  # As the Order Editing and Upsell dashboards do: a rise is positive whatever it rises from.
+  def test_divides_by_the_size_of_a_negative_earlier_period
+    { 100 => [2.0, "+200.0%"], -50 => [0.5, "+50.0%"], -150 => [-0.5, "-50.0%"] }.each do |later, (relative, formatted)|
+      FakeProduct.reset!
+      FakeProduct.record(shop: shop, at: at("2026-05-10 10:00"), amount: -100)
+      FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), amount: later)
+      result = compare("fake.revenue", period_a: may, period_b: june, dimension: "country")
 
-    assert_equal(-2.0, result[:data][:relative_change])
-    assert_equal("-200.0%", result[:data][:relative_change_formatted])
+      [result[:data], result[:data][:groups].first].each do |change|
+        assert_equal(relative, change[:relative_change])
+        assert_equal(formatted, change[:relative_change_formatted])
+      end
+    end
   end
 
   def test_formats_a_negative_money_change_in_the_shops_currency
@@ -204,6 +209,42 @@ class ComparisonServiceTest < Minitest::Test
     assert_equal(plain[:data].slice(:period_a, :period_b, :absolute_change, :relative_change), split[:data].slice(:period_a, :period_b, :absolute_change, :relative_change))
   end
 
+  def test_a_split_whose_rows_are_all_blank_is_not_reported_as_no_data
+    FakeProduct.record(shop: shop, at: at("2026-05-10 10:00"), country: nil, amount: 5_000)
+    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), country: "", amount: 10_000)
+    split = compare("fake.revenue", period_a: may, period_b: june, dimension: "country")
+
+    assert_empty(split[:data][:groups])
+    assert_equal(5_000, split[:data][:period_a][:value])
+    assert_equal(10_000, split[:data][:period_b][:value])
+    assert_equal(0, split[:meta][:row_count])
+    assert_nil(split[:meta][:empty_reason])
+  end
+
+  def test_a_split_of_two_empty_periods_reports_no_data
+    FakeProduct.record(shop: shop, at: at("2026-04-02 10:00"))
+    split = compare("fake.revenue", period_a: may, period_b: june, dimension: "country")
+
+    assert_empty(split[:data][:groups])
+    assert_equal("no_data", split[:meta][:empty_reason])
+  end
+
+  def test_a_split_with_data_in_one_period_matches_the_unsplit_comparison
+    FakeProduct.record(shop: shop, at: at("2026-04-02 10:00"))
+
+    ["2026-05-10 10:00", "2026-06-10 10:00"].each do |time|
+      FakeProduct.record(shop: shop, at: at(time), country: nil)
+      split = compare("fake.orders", period_a: may, period_b: june, dimension: "country")
+      plain = compare("fake.orders", period_a: may, period_b: june)
+      headline = [:period_a, :period_b, :absolute_change, :relative_change]
+
+      assert_equal(plain[:data].slice(*headline), split[:data].slice(*headline))
+      assert_nil(plain[:meta][:empty_reason])
+      assert_nil(split[:meta][:empty_reason])
+      FakeProduct.facts.pop
+    end
+  end
+
   # As Tapir does for any zero base: the absolute change is shown, the relative change is not.
   def test_an_average_compared_with_a_period_without_orders_changes_from_zero
     FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), amount: 3_000)
@@ -213,5 +254,107 @@ class ComparisonServiceTest < Minitest::Test
     assert_equal(3_000, result[:data][:absolute_change][:value])
     assert(result[:data].key?(:relative_change))
     assert_nil(result[:data][:relative_change])
+  end
+
+  def test_a_split_whose_groups_cancel_out_is_not_reported_as_no_data
+    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), country: "MY", amount: 500)
+    FakeProduct.record(shop: shop, at: at("2026-06-11 10:00"), country: "SG", amount: -500)
+    split = compare("fake.revenue", period_a: may, period_b: june, dimension: "country")
+
+    assert_equal(["MY", "SG"], split[:data][:groups].map { |group| group[:group] })
+    assert_equal(0, split[:data][:period_b][:value])
+    assert_nil(split[:meta][:empty_reason])
+  end
+
+  def test_an_average_split_whose_rows_are_all_blank_is_not_reported_as_no_data
+    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), country: nil, amount: 5_000)
+    split = compare("fake.average_order", period_a: may, period_b: june, dimension: "country")
+
+    assert_empty(split[:data][:groups])
+    assert_equal(5_000, split[:data][:period_b][:value])
+    assert_nil(split[:meta][:empty_reason])
+  end
+
+  def rate(local, stars, country: "MY")
+    FakeProduct.record(shop: shop, at: at(local), amount: stars, country: country)
+  end
+
+  def test_compares_two_averages_as_the_merchant_sees_them
+    rate("2026-05-10 10:00", 5)
+    rate("2026-05-11 10:00", 4)
+    rate("2026-06-10 10:00", 4)
+    result = compare("fake.rating", period_a: may, period_b: june)
+
+    assert_equal("4.5", result[:data][:period_a][:formatted])
+    assert_equal({ value: -5, formatted: "-0.5", currency: nil, exponent: 1 }, result[:data][:absolute_change])
+    assert_equal("-11.1%", result[:data][:relative_change_formatted])
+  end
+
+  # A month without reviews has no rating, so the next month did not rise from 0.
+  def test_an_average_has_no_change_from_or_to_a_period_without_rows
+    rate("2026-06-10 10:00", 4)
+
+    [[may, june], [june, range("2026-07-01", "2026-07-31")]].each do |period_a, period_b|
+      result = compare("fake.rating", period_a: period_a, period_b: period_b, dimension: "country")
+
+      [result[:data], result[:data][:groups].first].each do |change|
+        assert_equal([nil, nil, nil], change.values_at(:absolute_change, :relative_change, :relative_change_formatted))
+      end
+      assert_nil(result[:meta][:empty_reason])
+    end
+  end
+
+  def test_an_average_split_handles_a_group_in_only_one_period
+    rate("2026-05-10 10:00", 5, country: "MY")
+    rate("2026-06-10 10:00", 4, country: "SG")
+    groups = compare("fake.rating", period_a: may, period_b: june, dimension: "country")[:data][:groups]
+
+    assert_equal(["SG", "MY"], groups.map { |group| group[:group] })
+    assert_equal([nil, nil], groups.map { |group| group[:absolute_change] })
+    assert_equal([[nil, "4.0"], ["5.0", nil]], groups.map { |group| [group[:period_a][:formatted], group[:period_b][:formatted]] })
+  end
+
+  def test_two_periods_without_rows_compare_as_no_data
+    result = compare("fake.rating", period_a: range("2026-05-01", "2026-05-31"), period_b: june)
+
+    assert_equal([nil, nil], result[:data].values_at(:period_a, :period_b).map { |side| side[:value] })
+    assert_nil(result[:data][:absolute_change])
+    refute_nil(result[:meta][:empty_reason])
+  end
+
+  def test_an_average_split_over_the_group_cap_keeps_both_periods_of_each_group
+    ("AA".."EZ").first(130).each_with_index do |code, index|
+      rate("2026-05-10 10:00", 5, country: code)
+      rate("2026-06-10 10:00", index < 100 ? 4 : 5, country: code)
+    end
+    result = compare("fake.rating", period_a: may, period_b: june, dimension: "country", limit: 100)
+
+    assert_equal([50], result[:data][:groups].map { |group| group[:period_a][:value] }.uniq)
+    assert(result[:meta][:truncated])
+  end
+
+  # The busiest 100 of each month differ, so a cap per month would show May as 0 for a group June keeps.
+  def test_a_split_over_the_group_cap_keeps_both_periods_of_each_group
+    ("AA".."EZ").first(130).each_with_index do |code, index|
+      FakeProduct.record(shop: shop, at: at("2026-05-10 10:00"), amount: 1_000 + index, country: code)
+      FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), amount: 2_000 - index, country: code)
+    end
+
+    { "fake.orders" => 1, "fake.revenue" => 1_000, "fake.average_order" => 1_000 }.each do |key, least|
+      result = compare(key, period_a: may, period_b: june, dimension: "country", limit: 100)
+      groups = result[:data][:groups]
+
+      assert_equal(100, groups.size)
+      assert_operator(groups.map { |group| group[:period_a][:value] }.min, :>=, least, key)
+      assert_equal(130, result[:data][:period_a][:value]) if key == "fake.orders"
+      assert(result[:meta][:truncated])
+    end
+  end
+
+  def test_refuses_an_all_time_period
+    all_time = PostcoAnalytics::TimeRange.resolve(time_zone: ZONE, relative_range: "all_time", first_date: Date.new(2020, 1, 1))
+    error = assert_raises(PostcoAnalytics::InvalidArgumentError) { compare("fake.rating", period_a: all_time, period_b: june) }
+
+    assert_match(/\Aperiod_a can't be all_time/, error.message)
   end
 end

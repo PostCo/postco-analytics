@@ -24,8 +24,23 @@ class ValueTest < Minitest::Test
     assert_equal(0, Value.encode(500, unit: "minor_currency_units", currency: "JPY")[:exponent])
   end
 
-  def test_negative_money_keeps_the_products_format
-    assert_equal(Money.new(-300, "USD").format, Value.encode(-300, unit: "minor_currency_units", currency: "USD")[:formatted])
+  # Whatever the app sets for its own pages.
+  def test_the_minus_sign_comes_first_in_every_currency
+    rules = Money.default_formatting_rules
+
+    [{ sign_before_symbol: true }, { sign_before_symbol: false }, {}].each do |setting|
+      Money.default_formatting_rules = setting
+      formatted = ["USD", "MYR", "SEK"].to_h do |currency|
+        [currency, [-123_456, 123_456].map { Value.encode(_1, unit: "minor_currency_units", currency: currency)[:formatted] }]
+      end
+
+      assert_equal(
+        { "USD" => ["-$1,234.56", "$1,234.56"], "MYR" => ["-RM1,234.56", "RM1,234.56"], "SEK" => ["-1 234,56 kr", "1 234,56 kr"] },
+        formatted, "with #{setting.inspect}",
+      )
+    end
+  ensure
+    Money.default_formatting_rules = rules
   end
 
   def test_a_ratio_is_divided_once_into_ten_thousandths
@@ -108,5 +123,39 @@ class ValueTest < Minitest::Test
 
   def test_money_takes_a_whole_decimal_from_a_numeric_sum
     assert_equal(1_200, Value.integer(BigDecimal("1200.0"), unit: "minor_currency_units"))
+  end
+
+  def test_an_average_is_divided_once_into_tenths_rounded_half_up
+    { [87, 20] => [44, "4.4"], [5, 1] => [50, "5.0"], [1, 3] => [3, "0.3"], [98_765, 10] => [98_765, "9,876.5"] }
+      .each do |(numerator, denominator), (value, formatted)|
+        assert_equal(
+          { value: value, formatted: formatted, currency: nil, exponent: 1 },
+          Value.encode(Fraction.new(numerator: numerator, denominator: denominator), unit: "average"),
+        )
+      end
+  end
+
+  def test_an_average_over_no_rows_has_no_figure
+    assert_equal({ value: nil, formatted: nil, currency: nil, exponent: 1 }, Value.encode(Fraction.zero, unit: "average"))
+  end
+
+  def test_an_average_of_zeros_is_a_real_zero
+    assert_equal("0.0", Value.encode(Fraction.new(numerator: 0, denominator: 3), unit: "average")[:formatted])
+  end
+
+  # An Integer 4 would otherwise read as 0.4.
+  def test_an_average_metric_must_return_a_fraction
+    error = assert_raises(ArgumentError) { Value.encode(4, unit: "average") }
+
+    assert_equal("an average must be a PostcoAnalytics::Fraction, got 4", error.message)
+  end
+
+  def test_the_minus_sign_comes_first_under_an_app_wide_format
+    rules = Money.default_formatting_rules
+    Money.default_formatting_rules = { format: "%n %u" }
+
+    assert_equal("-1,234.56 $", Value.encode(-123_456, unit: "minor_currency_units", currency: "USD")[:formatted])
+  ensure
+    Money.default_formatting_rules = rules
   end
 end
