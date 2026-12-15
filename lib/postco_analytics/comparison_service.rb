@@ -81,6 +81,8 @@ module PostcoAnalytics
       # with a blank value, or stop at the group cap. A split never changes the headline.
       totals_a = query_for(period_a).total
       totals_b = query_for(period_b).total
+      # Rows can be missing from every group, and groups can cancel out to a zero total.
+      empty = groups.empty? && Value.empty?(totals_a) && Value.empty?(totals_b)
 
       {
         data: {
@@ -94,7 +96,7 @@ module PostcoAnalytics
         meta: envelope(
           row_count: groups.size,
           truncated: ranked.size > shown.size,
-          empty_reason: data_window.empty_reason(Value.empty?(totals_a) && Value.empty?(totals_b), period_a, period_b),
+          empty_reason: data_window.empty_reason(empty, period_a, period_b),
         ).to_h,
       }
     end

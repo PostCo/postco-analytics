@@ -250,4 +250,23 @@ class ComparisonServiceTest < Minitest::Test
     assert(result[:data].key?(:relative_change))
     assert_nil(result[:data][:relative_change])
   end
+
+  def test_a_split_whose_groups_cancel_out_is_not_reported_as_no_data
+    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), country: "MY", amount: 500)
+    FakeProduct.record(shop: shop, at: at("2026-06-11 10:00"), country: "SG", amount: -500)
+    split = compare("fake.revenue", period_a: may, period_b: june, dimension: "country")
+
+    assert_equal(["MY", "SG"], split[:data][:groups].map { |group| group[:group] })
+    assert_equal(0, split[:data][:period_b][:value])
+    assert_nil(split[:meta][:empty_reason])
+  end
+
+  def test_an_average_split_whose_rows_are_all_blank_is_not_reported_as_no_data
+    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), country: nil, amount: 5_000)
+    split = compare("fake.average_order", period_a: may, period_b: june, dimension: "country")
+
+    assert_empty(split[:data][:groups])
+    assert_equal(5_000, split[:data][:period_b][:value])
+    assert_nil(split[:meta][:empty_reason])
+  end
 end
