@@ -12,6 +12,11 @@ module PostcoAnalytics
   #       for a ratio or an average
   #   reader_contract_filter_value(metric, key, shop:) -> a filter value that keeps seeded facts
   #   reader_contract_filter_miss(metric, key, shop:)  -> a filter value that keeps none of them
+  #
+  # and, where a dimension can be blank (an order without a country):
+  #
+  #   reader_contract_seed_blank(metric, dimension, shop, at:) -> as reader_contract_seed, but the
+  #       fact has no value for that dimension; nil where the dimension always has one
   module ReaderContract
     ZONES = ["Asia/Kuala_Lumpur", "America/Los_Angeles"].freeze
     DAY = Date.new(2026, 6, 10)
@@ -86,8 +91,7 @@ module PostcoAnalytics
         period_b = contract_range(DAY - 14, DAY, ZONES.first)
         plain = contract_compare(metric, shop, period_a, period_b)
 
-        comparable = metric.money? ? metric.dimensions - [BreakdownService::SHOP_CURRENCY] : metric.dimensions
-        comparable.each do |dimension|
+        contract_split_dimensions(metric).each do |dimension|
           split = contract_compare(metric, shop, period_a, period_b, dimension: dimension)
 
           assert_equal(
@@ -119,6 +123,33 @@ module PostcoAnalytics
               "#{metric.key}: breakdown by #{dimension}, group #{group[:group]} does not hold the one seeded fact",
             )
           end
+        end
+      end
+    end
+
+    # A fact with no value for the dimension is in no group, and still counts in a split's headline.
+    def test_reader_contract_keeps_a_blank_fact_in_the_headline_only
+      skip("reader_contract_seed_blank is not defined") unless respond_to?(:reader_contract_seed_blank, true)
+
+      contract_metrics.reject(&:point_in_time?).each do |metric|
+        contract_split_dimensions(metric).each do |dimension|
+          shop = reader_contract_shop(time_zone: ZONES.first)
+          expected = reader_contract_seed_blank(metric, dimension, shop, at: local_noon(DAY, ZONES.first))
+          next if expected.nil?
+
+          range = contract_range(DAY, DAY, ZONES.first)
+          if metric.supports?(:breakdown)
+            groups = contract_query(metric, shop, range).breakdown(dimension: dimension, limit: 1)[:groups]
+            assert_empty(groups, "#{metric.key}: a fact with no #{dimension} landed in a group")
+          end
+          next unless metric.supports?(:compare)
+
+          split = contract_compare(metric, shop, contract_range(DAY - 1, DAY - 1, ZONES.first), range, dimension: dimension)
+          assert_equal(
+            Value.integer(expected, unit: metric.unit), split[:data][:period_b][:value],
+            "#{metric.key}: splitting by #{dimension} left a blank fact out of the headline",
+          )
+          assert_nil(split[:meta][:empty_reason], "#{metric.key}: split by #{dimension} says no data beside its headline")
         end
       end
     end
@@ -202,6 +233,11 @@ module PostcoAnalytics
 
     def contract_metrics
       reader_contract_catalog.all.select { |metric| metric.supports?(:query) }
+    end
+
+    # A money comparison can't be split by currency.
+    def contract_split_dimensions(metric)
+      metric.money? ? metric.dimensions - [BreakdownService::SHOP_CURRENCY] : metric.dimensions
     end
 
     # When to seed one fact, and the range that reads it. A figure for right now is seeded now and
