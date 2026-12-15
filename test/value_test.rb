@@ -135,6 +135,14 @@ class ValueTest < Minitest::Test
       end
   end
 
+  def test_an_average_over_no_rows_has_no_figure
+    assert_equal({ value: nil, formatted: nil, currency: nil, exponent: 1 }, Value.encode(Fraction.zero, unit: "average"))
+  end
+
+  def test_an_average_of_zeros_is_a_real_zero
+    assert_equal("0.0", Value.encode(Fraction.new(numerator: 0, denominator: 3), unit: "average")[:formatted])
+  end
+
   # An Integer 4 would otherwise read as 0.4.
   def test_an_average_metric_must_return_a_fraction
     error = assert_raises(ArgumentError) { Value.encode(4, unit: "average") }

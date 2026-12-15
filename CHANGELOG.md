@@ -16,6 +16,8 @@
 - `relative_change` divides by the size of the earlier figure, so a rise from a negative figure is
   positive. Only a negative earlier figure answers differently.
 - A split comparison no longer says `no_data` when its rows all have a blank value for the dimension.
+- A split comparison reads every group of both periods before it keeps the largest. With over 100 groups,
+  one outside a period's top 100 used to show 0 for that period, and `truncated` could be false.
 - Negative money puts the minus sign first in every currency, whatever the app's Money settings.
 - An argument of the wrong JSON type answers 400 `invalid_argument` and names the type expected. Most
   answered 500. A `metric` that isn't a string was 404 `unknown_metric`, a `dimension` was
@@ -26,7 +28,8 @@
 
 ### Added
 
-- Unit `average`, shown to one decimal, which may be compared.
+- Unit `average`, shown to one decimal, which may be compared. With no rows its `value` and `formatted`
+  are null.
 - Metric keys `all_time: true`, `point_in_time: true` and `time_basis:`.
 - Relative ranges `today` and `all_time`. `TimeRange::RELATIVE_RANGES` is unchanged.
 - `DataNotReadyError`: 409 `data_not_ready`.

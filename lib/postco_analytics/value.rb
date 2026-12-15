@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
 module PostcoAnalytics
-  # Every figure is returned twice: an integer for arithmetic and a string for display.
+  # Every figure is returned twice: an integer for arithmetic and a string for display. Both are
+  # null for an `average` over no rows.
   # `exponent` lets a caller scale `value` without a currency table: JPY is 0, BHD is 3.
   module Value
     extend self
@@ -13,6 +14,11 @@ module PostcoAnalytics
     # @param amount [Integer, Fraction] a count, an amount in minor currency units, or the two
     #   parts of a ratio, an average or an average amount of money
     def encode(amount, unit:, currency: nil)
+      # No rows have no average: 0.0 would read as a real score. A ratio and an average amount of money show 0.
+      if unit == "average" && amount.is_a?(Fraction) && amount.empty?
+        return { value: nil, formatted: nil, currency: nil, exponent: AVERAGE_EXPONENT }
+      end
+
       encode_whole(integer(amount, unit: unit), unit: unit, currency: currency)
     end
 

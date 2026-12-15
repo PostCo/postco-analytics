@@ -77,7 +77,7 @@ module PostcoAnalytics
       end
 
       # The metric's own total, never the sum of the groups: groups may overlap, leave out rows
-      # with a blank value, or stop at the group cap. A split never changes the headline.
+      # with a blank value. A split never changes the headline.
       totals_a = query_for(period_a).total
       totals_b = query_for(period_b).total
       # Rows can be missing from every group, and groups can cancel out to a zero total.
@@ -100,13 +100,11 @@ module PostcoAnalytics
       }
     end
 
-    # Capped per period, so a group past the cap in one period counts as zero there. An average of
-    # zero would be a false figure, and averages tie too often for the cap to drop the smallest.
+    # Every group, since one cut from a single period would read as zero there. The limit applies
+    # once both periods are ranked together.
     def grouped(period)
-      limit = metric.average? ? Float::INFINITY : Limits::MAX_BREAKDOWN_GROUPS
-
       query_for(period)
-        .breakdown(dimension: dimension, limit: limit)[:groups]
+        .breakdown(dimension: dimension, limit: nil)[:groups]
         .to_h { |group| [group[:group], group[:amount]] }
     end
 
@@ -155,7 +153,7 @@ module PostcoAnalytics
     # than infinite when the earlier period is zero.
     def change(raw_a, raw_b)
       # An average over no rows is no average at all, so there is nothing to change from or to.
-      if metric.average? && Value.empty?(raw_a) != Value.empty?(raw_b)
+      if metric.average? && (Value.empty?(raw_a) || Value.empty?(raw_b))
         return { absolute_change: nil, relative_change: nil, relative_change_formatted: nil }
       end
 

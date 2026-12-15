@@ -311,16 +311,17 @@ class ComparisonServiceTest < Minitest::Test
 
     assert_equal(["SG", "MY"], groups.map { |group| group[:group] })
     assert_equal([nil, nil], groups.map { |group| group[:absolute_change] })
+    assert_equal([[nil, "4.0"], ["5.0", nil]], groups.map { |group| [group[:period_a][:formatted], group[:period_b][:formatted]] })
   end
 
   def test_two_periods_without_rows_compare_as_no_data
     result = compare("fake.rating", period_a: range("2026-05-01", "2026-05-31"), period_b: june)
 
-    assert_equal(0, result[:data][:absolute_change][:value])
+    assert_equal([nil, nil], result[:data].values_at(:period_a, :period_b).map { |side| side[:value] })
+    assert_nil(result[:data][:absolute_change])
     refute_nil(result[:meta][:empty_reason])
   end
 
-  # Averages tie often, so the 100-group cap would drop a product from one period at random.
   def test_an_average_split_over_the_group_cap_keeps_both_periods_of_each_group
     ("AA".."EZ").first(130).each_with_index do |code, index|
       rate("2026-05-10 10:00", 5, country: code)
@@ -330,6 +331,24 @@ class ComparisonServiceTest < Minitest::Test
 
     assert_equal([50], result[:data][:groups].map { |group| group[:period_a][:value] }.uniq)
     assert(result[:meta][:truncated])
+  end
+
+  # The busiest 100 of each month differ, so a cap per month would show May as 0 for a group June keeps.
+  def test_a_split_over_the_group_cap_keeps_both_periods_of_each_group
+    ("AA".."EZ").first(130).each_with_index do |code, index|
+      FakeProduct.record(shop: shop, at: at("2026-05-10 10:00"), amount: 1_000 + index, country: code)
+      FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), amount: 2_000 - index, country: code)
+    end
+
+    { "fake.orders" => 1, "fake.revenue" => 1_000, "fake.average_order" => 1_000 }.each do |key, least|
+      result = compare(key, period_a: may, period_b: june, dimension: "country", limit: 100)
+      groups = result[:data][:groups]
+
+      assert_equal(100, groups.size)
+      assert_operator(groups.map { |group| group[:period_a][:value] }.min, :>=, least, key)
+      assert_equal(130, result[:data][:period_a][:value]) if key == "fake.orders"
+      assert(result[:meta][:truncated])
+    end
   end
 
   def test_refuses_an_all_time_period

@@ -69,8 +69,9 @@ The gem divides a Fraction once, at the end, per total, bucket and group: an ave
 into whole cents (half to even), an `average` into tenths (half up, `exponent: 1`), a ratio into
 ten-thousandths (`exponent: 4`). Return the parts, never a divided figure, so weeks, months and
 totals divide the sums. A ratio cannot offer `compare`. An `average` can: the change is between the
-two figures as shown, and is null when only one period has rows. A period, bucket or group with no rows
-shows `0.0`.
+two figures as shown, and is null when either period has no rows. A period, bucket or group with no
+rows has no average, so its `value` and `formatted` are null; an average amount of money or a ratio
+shows 0 there.
 
 Inside a reader: `shop`, `metric`, `time_range` (`start_date`, `end_date`, `time_zone`),
 `period_range` (the range as zoned times), `filters` and `filter_values(key)` (the validated

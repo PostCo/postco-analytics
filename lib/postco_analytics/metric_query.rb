@@ -24,6 +24,7 @@ module PostcoAnalytics
     end
 
     # Ranked groups for one dimension, plus the pre-limit group count so the caller can report truncation.
+    # @param limit [Integer, nil] nil for every group
     def breakdown(dimension:, limit:)
       with_statement_timeout do
         groups, attributes = reader.breakdown(dimension: dimension)
@@ -75,7 +76,7 @@ module PostcoAnalytics
       attributes = (attributes || {}).transform_keys(&:to_s)
 
       {
-        groups: ranked.first([limit, ranked.size].min).map do |label, amount|
+        groups: ranked.first(limit || ranked.size).map do |label, amount|
           row = { group: label.to_s, amount: amount }
           extra = attributes[label.to_s]
           extra ? row.merge(attributes: checked_attributes(extra)) : row

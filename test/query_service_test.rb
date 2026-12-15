@@ -204,7 +204,15 @@ class QueryServiceTest < Minitest::Test
     end
     result = query("fake.rating", time_range: range("2026-04-01", "2026-06-30"), grain: "month")
 
-    assert_equal(["4.5", "0.0", "3.0"], result[:data][:series].map { |point| point[:formatted] })
+    assert_equal(["4.5", nil, "3.0"], result[:data][:series].map { |point| point[:formatted] })
+  end
+
+  def test_a_plain_average_over_a_quiet_range_has_no_figure
+    FakeProduct.record(shop: shop, at: at("2026-05-20 10:00"), amount: 5)
+    result = query("fake.rating")
+
+    assert_equal({ value: nil, formatted: nil, currency: nil, exponent: 1 }, result[:data][:total])
+    assert_equal("no_data", result[:meta][:empty_reason])
   end
 
   def test_refuses_all_time_on_a_metric_that_does_not_offer_it
