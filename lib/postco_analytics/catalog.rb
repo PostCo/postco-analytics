@@ -14,14 +14,15 @@ module PostcoAnalytics
 
     # @param definitions [Hash{String => Hash}] metric attributes keyed by metric key
     # @param time_zone [#call] shop -> IANA zone name
-    # @param time_basis [#call] shop -> the name of the timestamp a figure is dated by
+    # @param time_basis [#call] shop -> the name of the timestamp a figure is dated by, for
+    #   metrics that don't name their own
     # @param currency [#call] shop -> ISO code; needed by a money metric
     # @param currency_eras [#call] (shop, time_zone:, period:) -> a CurrencyEras; defaults to the
     #   shop's one currency for all time (CurrencyEras.single(currency))
     # @param data_start [#call] (shop, time_zone:) -> the first date the shop has data, or nil
     # @param data_start_name [String] what that first date is, as in "this retailer's first return"
     # @param filter_vocabulary [Class] KINDS, and .new(shop:).validate!(kind, key, values)
-    # @param freshness [Hash{String => #call}] basis -> () -> { max_staleness_seconds:, next_refresh_at: }
+    # @param freshness [Hash{String => #call}] basis -> shop -> { max_staleness_seconds:, next_refresh_at: }
     # @param statement_timeout [#call] (seconds, &block); raises QueryCanceled when the database cancels
     def initialize(
       definition_version:,
@@ -52,7 +53,7 @@ module PostcoAnalytics
       @data_start = data_start
       @data_start_name = data_start_name
       @filter_vocabulary = filter_vocabulary
-      @freshness = { Freshness::LIVE => -> { Freshness::LIVE_STALENESS } }.merge(freshness).freeze
+      @freshness = { Freshness::LIVE => ->(_shop) { Freshness::LIVE_STALENESS } }.merge(freshness).freeze
       @statement_timeout = statement_timeout
       @week_start = week_start
       @metrics = definitions.to_h { |key, attributes| [key.to_s, build_metric(metric_class, key.to_s, attributes)] }.freeze
@@ -99,7 +100,7 @@ module PostcoAnalytics
       @data_start.call(shop, time_zone: time_zone)
     end
 
-    def staleness(basis) = @freshness.fetch(basis).call
+    def staleness(basis, shop) = @freshness.fetch(basis).call(shop)
 
     def with_statement_timeout(seconds, &block)
       return yield if @statement_timeout.nil?
@@ -110,6 +111,7 @@ module PostcoAnalytics
     private
 
     def validate!
+      @freshness.each { |basis, hook| validate_freshness_hook!(basis, hook) }
       all.each do |metric|
         validate_data_class!(metric)
         validate_freshness!(metric)
@@ -132,6 +134,14 @@ module PostcoAnalytics
       return if @freshness.key?(metric.freshness_basis)
 
       raise ArgumentError, "#{metric.key}: freshness basis #{metric.freshness_basis.inspect} is not registered"
+    end
+
+    # Checked at boot: the hook otherwise first runs in a listing, where it would fail every metric.
+    def validate_freshness_hook!(basis, hook)
+      kinds = (hook.respond_to?(:parameters) ? hook : hook.method(:call)).parameters.map(&:first)
+      return if kinds.count(:req) <= 1 && kinds.intersect?([:req, :opt, :rest]) && kinds.exclude?(:keyreq)
+
+      raise ArgumentError, "freshness #{basis.inspect} must take the shop: ->(shop) { ... }"
     end
 
     def validate_money!(metric)

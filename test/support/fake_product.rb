@@ -217,7 +217,7 @@ module FakeProduct
       implemented_operations: [:query, :breakdown, :compare],
       filter_vocabulary: Vocabulary,
       freshness: {
-        "nightly_rollup" => -> { { max_staleness_seconds: 86_400, next_refresh_at: "2026-06-11T02:00:00Z" } },
+        "nightly_rollup" => ->(_shop) { { max_staleness_seconds: 86_400, next_refresh_at: "2026-06-11T02:00:00Z" } },
       },
       **overrides,
     )

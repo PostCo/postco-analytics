@@ -53,7 +53,8 @@ module PostcoAnalytics
       grains:,
       operations:,
       reader: nil,
-      additive: false
+      additive: false,
+      time_basis: nil
     )
       @key = key
       @catalog = catalog
@@ -69,6 +70,7 @@ module PostcoAnalytics
       @operations = operations
       @reader = reader
       @additive = additive
+      @time_basis = time_basis
       # The reader family knows how to apply a filter; the metric declares which it accepts.
       @filters = reader&.accepted_filters || []
 
@@ -124,7 +126,7 @@ module PostcoAnalytics
         description: description,
         includes: includes,
         excludes: excludes,
-        time_basis: catalog.time_basis_for(shop),
+        time_basis: time_basis_for(shop),
         unit: unit,
         currency: money? ? catalog.currency_for(shop) : nil,
         class: data_class,
@@ -135,7 +137,7 @@ module PostcoAnalytics
         operations: available_operations.map(&:to_s),
         unavailable_operations: unavailable_operations.map(&:to_s),
         definition_version: catalog.definition_version,
-        freshness: freshness,
+        freshness: freshness(shop),
       }
     end
 
@@ -148,9 +150,11 @@ module PostcoAnalytics
       dimensions & catalog.sensitive_dimensions
     end
 
-    def freshness
-      { basis: freshness_basis, **catalog.staleness(freshness_basis) }
+    def freshness(shop)
+      { basis: freshness_basis, **catalog.staleness(freshness_basis, shop) }
     end
+
+    def time_basis_for(shop) = @time_basis || catalog.time_basis_for(shop)
 
     private
 
@@ -172,6 +176,10 @@ module PostcoAnalytics
 
       unless Value::UNITS.include?(unit)
         raise ArgumentError, "#{key}: unknown unit #{unit.inspect} — known units are #{Value::UNITS.join(", ")}"
+      end
+
+      unless @time_basis.nil? || @time_basis.is_a?(String)
+        raise ArgumentError, "#{key}: time_basis is the name of a timestamp, as text; got #{@time_basis.inspect}"
       end
 
       if (operations & AGGREGATE_OPERATIONS).any? && reader.nil?

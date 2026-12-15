@@ -183,7 +183,7 @@ module PostcoAnalytics
         shop: shop,
         metric: metric,
         time_range: period_b,
-        time_basis: metric.catalog.time_basis_for(shop),
+        time_basis: metric.time_basis_for(shop),
         correlation_id: @correlation_id,
         grain: "total",
         currency: money_currency,
