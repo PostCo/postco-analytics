@@ -130,9 +130,22 @@ module PostcoAnalytics
     end
 
     def render_analytics_error(exception)
+      hand_refusal_to_mcp_audit(exception)
       payload = exception.as_json
       payload[:error][:correlation_id] ||= correlation_id
       render(json: payload, status: exception.http_status)
+    end
+
+    # postco_mcp_resource audits @mcp_error, and reads a code only from its own error class. A
+    # refusal rescued here never reaches it, so without this it would be audited as a success.
+    def hand_refusal_to_mcp_audit(exception)
+      return unless defined?(PostcoMcpResource::Controller) && is_a?(PostcoMcpResource::Controller)
+
+      @mcp_error = PostcoMcpResource::Error.new(
+        exception.message,
+        code: exception.error_code,
+        http_status: Rack::Utils.status_code(exception.http_status),
+      )
     end
 
     def render_analytics_parameter_missing(exception)
