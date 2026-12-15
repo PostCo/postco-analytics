@@ -52,6 +52,29 @@ module PostcoAnalytics
       end
     end
 
+    # Runs the real comparison end to end, so the catalog's hooks are exercised too, and a split
+    # must leave the headline as the unsplit comparison gives it.
+    def test_reader_contract_compares_each_metric_end_to_end
+      contract_metrics.select { |metric| metric.supports?(:compare) }.each do |metric|
+        shop = reader_contract_shop(time_zone: ZONES.first)
+        [DAY - 40, DAY].each { |day| reader_contract_seed(metric, shop, at: local_noon(day, ZONES.first)) }
+        period_a = contract_range(DAY - 45, DAY - 31, ZONES.first)
+        period_b = contract_range(DAY - 14, DAY, ZONES.first)
+        plain = contract_compare(metric, shop, period_a, period_b)
+
+        comparable = metric.money? ? metric.dimensions - [BreakdownService::SHOP_CURRENCY] : metric.dimensions
+        comparable.each do |dimension|
+          split = contract_compare(metric, shop, period_a, period_b, dimension: dimension)
+
+          assert_equal(
+            plain[:data].slice(:period_a, :period_b, :absolute_change, :relative_change),
+            split[:data].slice(:period_a, :period_b, :absolute_change, :relative_change),
+            "#{metric.key}: splitting by #{dimension} changed the comparison's headline",
+          )
+        end
+      end
+    end
+
     def test_reader_contract_accepts_every_declared_dimension
       contract_metrics.select { |metric| metric.supports?(:breakdown) }.each do |metric|
         shop = reader_contract_shop(time_zone: ZONES.first)
@@ -128,6 +151,13 @@ module PostcoAnalytics
 
     def contract_query(metric, shop, range, grain: "total", filters: {})
       MetricQuery.new(shop: shop, metric: metric, time_range: range, grain: grain, filters: filters)
+    end
+
+    def contract_compare(metric, shop, period_a, period_b, dimension: nil)
+      ComparisonService.new(
+        shop: shop, metric: metric, period_a: period_a, period_b: period_b,
+        correlation_id: "reader-contract", dimension: dimension,
+      ).call
     end
 
     def contract_range(first, last, zone)
