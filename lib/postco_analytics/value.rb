@@ -50,7 +50,7 @@ module PostcoAnalytics
       money = Money.new(integer, currency.to_s.upcase.presence)
       {
         value: integer,
-        formatted: money.format,
+        formatted: money.format(sign_before_symbol: money.currency.symbol_first?),
         currency: money.currency.iso_code,
         exponent: money.currency.exponent.to_i,
       }

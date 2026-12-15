@@ -24,8 +24,23 @@ class ValueTest < Minitest::Test
     assert_equal(0, Value.encode(500, unit: "minor_currency_units", currency: "JPY")[:exponent])
   end
 
-  def test_negative_money_keeps_the_products_format
-    assert_equal(Money.new(-300, "USD").format, Value.encode(-300, unit: "minor_currency_units", currency: "USD")[:formatted])
+  # Whatever the app sets for its own pages.
+  def test_the_minus_sign_comes_first_in_every_currency
+    rules = Money.default_formatting_rules
+
+    [{ sign_before_symbol: true }, { sign_before_symbol: false }, {}].each do |setting|
+      Money.default_formatting_rules = setting
+      formatted = ["USD", "MYR", "SEK"].to_h do |currency|
+        [currency, [-123_456, 123_456].map { Value.encode(_1, unit: "minor_currency_units", currency: currency)[:formatted] }]
+      end
+
+      assert_equal(
+        { "USD" => ["-$1,234.56", "$1,234.56"], "MYR" => ["-RM1,234.56", "RM1,234.56"], "SEK" => ["-1 234,56 kr", "1 234,56 kr"] },
+        formatted, "with #{setting.inspect}",
+      )
+    end
+  ensure
+    Money.default_formatting_rules = rules
   end
 
   def test_a_ratio_is_divided_once_into_ten_thousandths

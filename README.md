@@ -14,12 +14,12 @@ The gem owns dates, validation, ranking, change math, value encoding, the envelo
 gem "postco_analytics", git: "https://github.com/PostCo/postco-analytics.git"
 ```
 
-Set Money's defaults once, app-wide, as Tapir does; the gem formats every amount with them:
+Set Money's defaults once, app-wide, as Tapir does; the gem formats every amount with them. The gem puts
+the minus sign first in every currency itself:
 
 ```ruby
 Money.locale_backend = :currency
 Money.rounding_mode = BigDecimal::ROUND_HALF_EVEN
-Money.default_formatting_rules = { sign_before_symbol: true }
 ```
 
 ## Readers
