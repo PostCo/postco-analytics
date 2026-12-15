@@ -28,7 +28,6 @@
 
 - Unit `average`, shown to one decimal, which may be compared.
 - Metric keys `all_time: true`, `point_in_time: true` and `time_basis:`.
-- Relative ranges `today` and `all_time`. The MCP Worker must add them to its list before an AI can send
-  them. `TimeRange::RELATIVE_RANGES` is unchanged.
+- Relative ranges `today` and `all_time`. `TimeRange::RELATIVE_RANGES` is unchanged.
 - `DataNotReadyError`: 409 `data_not_ready`.
 - `PostcoAnalytics::EndpointContract`, and the optional `reader_contract_seed_blank` in `ReaderContract`.

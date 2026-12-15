@@ -115,8 +115,6 @@ A metric may also set:
 | `point_in_time: true` | a figure for right now, such as points held. It answers today only. Grains must be `["total"]`, with no `:compare` |
 
 `describe_metric` and `list_metrics` show `all_time` and `point_in_time` only on metrics that set them.
-The MCP Worker accepts only the `relative_range` values in its own list, so an AI can't send `today` or
-`all_time` until that list has them; `today` also works as a `start_date` and `end_date`.
 
 | Hook | Called as | Returns |
 |---|---|---|
