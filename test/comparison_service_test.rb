@@ -50,14 +50,19 @@ class ComparisonServiceTest < Minitest::Test
     assert_nil(result[:data][:relative_change_formatted])
   end
 
-  # Tapir divides by the signed base: from -100 to +100 reads as -200%.
-  def test_keeps_the_signed_base_when_the_earlier_period_is_negative
-    FakeProduct.record(shop: shop, at: at("2026-05-10 10:00"), amount: -100)
-    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), amount: 100)
-    result = compare("fake.revenue", period_a: may, period_b: june)
+  # As the Order Editing and Upsell dashboards do: a rise is positive whatever it rises from.
+  def test_divides_by_the_size_of_a_negative_earlier_period
+    { 100 => [2.0, "+200.0%"], -50 => [0.5, "+50.0%"], -150 => [-0.5, "-50.0%"] }.each do |later, (relative, formatted)|
+      FakeProduct.reset!
+      FakeProduct.record(shop: shop, at: at("2026-05-10 10:00"), amount: -100)
+      FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), amount: later)
+      result = compare("fake.revenue", period_a: may, period_b: june, dimension: "country")
 
-    assert_equal(-2.0, result[:data][:relative_change])
-    assert_equal("-200.0%", result[:data][:relative_change_formatted])
+      [result[:data], result[:data][:groups].first].each do |change|
+        assert_equal(relative, change[:relative_change])
+        assert_equal(formatted, change[:relative_change_formatted])
+      end
+    end
   end
 
   def test_formats_a_negative_money_change_in_the_shops_currency

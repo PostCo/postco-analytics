@@ -148,10 +148,11 @@ module PostcoAnalytics
       ).summary.presence || codes.sort.join(" and ")
     end
 
-    # Signed base, as Tapir has always reported it. Null rather than infinite when the earlier period is zero.
+    # Over the size of the earlier period, so a rise from a negative figure is positive. Null rather
+    # than infinite when the earlier period is zero.
     def change(a, b)
       absolute = b - a
-      relative = a.zero? ? nil : (absolute.to_f / a).round(4)
+      relative = a.zero? ? nil : (absolute.to_f / a.abs).round(4)
 
       {
         absolute_change: value(absolute),
