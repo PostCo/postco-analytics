@@ -140,10 +140,17 @@ module PostcoAnalytics
 
     # Checked at boot: the hook otherwise first runs in a listing, where it would fail every metric.
     def validate_freshness_hook!(basis, hook)
-      kinds = (hook.respond_to?(:parameters) ? hook : hook.method(:call)).parameters.map(&:first)
-      return if kinds.count(:req) <= 1 && kinds.intersect?([:req, :opt, :rest]) && kinds.exclude?(:keyreq)
+      return if hook.respond_to?(:call) && takes_one_argument?(hook.respond_to?(:parameters) ? hook : hook.method(:call))
 
       raise ArgumentError, "freshness #{basis.inspect} must take the shop: ->(shop) { ... }"
+    end
+
+    def takes_one_argument?(callable)
+      kinds = callable.parameters.map(&:first)
+      return false if kinds.include?(:keyreq)
+      return false if kinds.count(:req) > 1
+
+      kinds.intersect?([:req, :opt, :rest])
     end
 
     def validate_money!(metric)

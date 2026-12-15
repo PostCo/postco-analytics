@@ -15,6 +15,12 @@ module PostcoAnalytics
     extend ActiveSupport::Concern
 
     PERIOD_KEYS = ["relative_range", "start_date", "end_date"].freeze
+    # EndpointContract sends each of these in the wrong type.
+    ARGUMENTS = {
+      query: ["metric", *PERIOD_KEYS, "grain", "filters"].freeze,
+      breakdown: ["metric", *PERIOD_KEYS, "dimension", "limit", "filters"].freeze,
+      compare: ["metric", "period_a", "period_b", "dimension", "limit", "filters"].freeze,
+    }.freeze
 
     included do
       # Rails would wrap a JSON body under a key named after the controller, which breaks the
@@ -62,14 +68,13 @@ module PostcoAnalytics
 
     # POST query
     def query_metric
-      reject_unknown_arguments(["metric", "relative_range", "start_date", "end_date", "grain", "filters"])
+      reject_unknown_arguments(ARGUMENTS.fetch(:query))
 
-      metric = resolved_metric
       render_analytics(
         QueryService.new(
           shop: analytics_shop,
-          metric: metric,
-          time_range: resolved_time_range(params, metric),
+          metric: resolved_metric,
+          time_range: resolved_time_range(params),
           grain: text_argument(:grain),
           filters: permitted_filters,
           correlation_id: correlation_id,
@@ -79,14 +84,13 @@ module PostcoAnalytics
 
     # POST breakdown
     def breakdown_metric
-      reject_unknown_arguments(["metric", "relative_range", "start_date", "end_date", "dimension", "limit", "filters"])
+      reject_unknown_arguments(ARGUMENTS.fetch(:breakdown))
 
-      metric = resolved_metric
       render_analytics(
         BreakdownService.new(
           shop: analytics_shop,
-          metric: metric,
-          time_range: resolved_time_range(params, metric),
+          metric: resolved_metric,
+          time_range: resolved_time_range(params),
           dimension: text_argument(:dimension) || params.require(:dimension),
           limit: limit_argument,
           filters: permitted_filters,
@@ -97,7 +101,7 @@ module PostcoAnalytics
 
     # POST compare
     def compare_periods
-      reject_unknown_arguments(["metric", "period_a", "period_b", "dimension", "limit", "filters"])
+      reject_unknown_arguments(ARGUMENTS.fetch(:compare))
 
       render_analytics(
         ComparisonService.new(
@@ -106,7 +110,7 @@ module PostcoAnalytics
           period_a: resolved_period(:period_a),
           period_b: resolved_period(:period_b),
           dimension: text_argument(:dimension),
-          limit: limit_argument,
+          limit: params[:dimension].present? ? limit_argument : nil, # unread without a split
           filters: permitted_filters,
           correlation_id: correlation_id,
         ).call,
@@ -214,7 +218,7 @@ module PostcoAnalytics
     end
 
     # @param within [Symbol, nil] the period these arguments are nested in
-    def resolved_time_range(source, metric = nil, within: nil)
+    def resolved_time_range(source, within: nil)
       relative_range, start_date, end_date = PERIOD_KEYS.map do |key|
         text_argument(key, source, [within, key].compact.join("."))
       end
@@ -222,7 +226,7 @@ module PostcoAnalytics
 
       TimeRange.resolve(
         time_zone: time_zone,
-        first_date: relative_range == TimeRange::ALL_TIME ? all_time_start(metric, time_zone) : nil,
+        first_date: relative_range == TimeRange::ALL_TIME ? all_time_start(time_zone) : nil,
         relative_range: relative_range,
         start_date: start_date,
         end_date: end_date,
@@ -230,12 +234,7 @@ module PostcoAnalytics
     end
 
     # Today for a shop with no data yet, which answers as empty.
-    def all_time_start(metric, time_zone)
-      unless metric.all_time?
-        raise InvalidArgumentError,
-          "Metric '#{metric.key}' doesn't offer all_time. Pass start_date and end_date as YYYY-MM-DD."
-      end
-
+    def all_time_start(time_zone)
       window = DataWindow.new(shop: analytics_shop, catalog: analytics_catalog, time_zone: time_zone)
       window.first_date || window.today
     end
@@ -256,11 +255,6 @@ module PostcoAnalytics
 
       attributes = period.to_unsafe_h
       reject_unknown_period_keys(key, attributes)
-      if attributes["relative_range"] == TimeRange::ALL_TIME
-        raise InvalidArgumentError,
-          "#{key} can't be all_time: a comparison needs two periods. Pass start_date and end_date as YYYY-MM-DD."
-      end
-
       resolved_time_range(attributes, within: key)
     end
 

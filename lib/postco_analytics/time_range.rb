@@ -4,7 +4,6 @@ module PostcoAnalytics
   # Resolves the two mutually exclusive time range forms into one concrete range in the
   # shop's own time zone. Dates, never timestamps.
   class TimeRange
-    ALL_TIME = "all_time"
     RELATIVE_RANGES = [
       "last_7_days",
       "last_30_days",
@@ -19,9 +18,12 @@ module PostcoAnalytics
       "previous_7_days",
       "previous_30_days",
       "previous_90_days",
-      "today",
-      ALL_TIME,
     ].freeze
+
+    # Apart from the list above, which a product may resolve itself. all_time needs the shop's
+    # first date, and a metric that offers it.
+    TODAY = "today"
+    ALL_TIME = "all_time"
 
     DATE_FORMAT = /\A\d{4}-\d{2}-\d{2}\z/
 
@@ -54,9 +56,10 @@ module PostcoAnalytics
       private
 
       def from_relative(time_zone, relative_range, first_date)
-        unless RELATIVE_RANGES.include?(relative_range.to_s)
+        unless [*RELATIVE_RANGES, TODAY, ALL_TIME].include?(relative_range.to_s)
           raise InvalidArgumentError,
-            "Unknown relative_range '#{relative_range}'. Valid values are #{RELATIVE_RANGES.join(", ")}."
+            "Unknown relative_range '#{relative_range}'. Valid values are #{RELATIVE_RANGES.join(", ")}, " \
+              "#{TODAY}, and #{ALL_TIME} on a metric that offers it."
         end
 
         if relative_range.to_s == ALL_TIME && first_date.nil?
@@ -74,7 +77,7 @@ module PostcoAnalytics
       def relative_bounds(relative_range, today, first_date)
         case relative_range
         when ALL_TIME then [[first_date, today].min, today]
-        when "today" then [today, today]
+        when TODAY then [today, today]
         when "last_7_days" then [today - 6, today]
         when "last_30_days" then [today - 29, today]
         when "last_90_days" then [today - 89, today]
@@ -121,6 +124,8 @@ module PostcoAnalytics
       enforce_span!
     end
 
+    def all_time? = relative_range == ALL_TIME
+
     # The range the queries run against, in the shop's zone.
     def to_time_range
       Time.use_zone(time_zone) do
@@ -149,7 +154,7 @@ module PostcoAnalytics
     private
 
     def enforce_span!
-      return if relative_range == ALL_TIME || days <= Limits::MAX_RANGE_DAYS
+      return if all_time? || days <= Limits::MAX_RANGE_DAYS
 
       raise RangeTooLargeError, "Requested range is #{ActiveSupport::NumberHelper.number_to_delimited(days)} days. " \
         "Maximum is #{Limits::MAX_RANGE_DAYS} days. Narrow the range or use a coarser grain."

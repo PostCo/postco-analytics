@@ -206,4 +206,14 @@ class QueryServiceTest < Minitest::Test
 
     assert_equal(["4.5", "0.0", "3.0"], result[:data][:series].map { |point| point[:formatted] })
   end
+
+  def test_refuses_all_time_on_a_metric_that_does_not_offer_it
+    all_time = PostcoAnalytics::TimeRange.resolve(time_zone: ZONE, relative_range: "all_time", first_date: Date.new(2020, 1, 1))
+
+    ["total", "day"].each do |grain|
+      error = assert_raises(PostcoAnalytics::InvalidArgumentError) { query("fake.orders", time_range: all_time, grain: grain) }
+
+      assert_match(/\AMetric 'fake.orders' doesn't offer all_time/, error.message)
+    end
+  end
 end

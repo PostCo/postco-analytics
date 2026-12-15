@@ -319,4 +319,23 @@ class ComparisonServiceTest < Minitest::Test
     assert_equal(0, result[:data][:absolute_change][:value])
     refute_nil(result[:meta][:empty_reason])
   end
+
+  # Averages tie often, so the 100-group cap would drop a product from one period at random.
+  def test_an_average_split_over_the_group_cap_keeps_both_periods_of_each_group
+    ("AA".."EZ").first(130).each_with_index do |code, index|
+      rate("2026-05-10 10:00", 5, country: code)
+      rate("2026-06-10 10:00", index < 100 ? 4 : 5, country: code)
+    end
+    result = compare("fake.rating", period_a: may, period_b: june, dimension: "country", limit: 100)
+
+    assert_equal([50], result[:data][:groups].map { |group| group[:period_a][:value] }.uniq)
+    assert(result[:meta][:truncated])
+  end
+
+  def test_refuses_an_all_time_period
+    all_time = PostcoAnalytics::TimeRange.resolve(time_zone: ZONE, relative_range: "all_time", first_date: Date.new(2020, 1, 1))
+    error = assert_raises(PostcoAnalytics::InvalidArgumentError) { compare("fake.rating", period_a: all_time, period_b: june) }
+
+    assert_match(/\Aperiod_a can't be all_time/, error.message)
+  end
 end

@@ -96,6 +96,9 @@ module PostcoAnalytics
     # Whether it answers relative_range all_time, from the catalog's data_start.
     def all_time? = @all_time
 
+    # What no rows at all give.
+    def zero = ratio? || average? ? Fraction.zero : 0
+
     def freshness_basis
       reader&.freshness_basis || Freshness::LIVE
     end
@@ -125,7 +128,12 @@ module PostcoAnalytics
       raise InvalidArgumentError, "Metric '#{key}' #{refusal}"
     end
 
+    # The ranges only some metrics take: all_time where offered, and nothing but today for a
+    # figure for right now.
     def answers_for!(time_range)
+      if time_range.all_time? && !all_time?
+        raise InvalidArgumentError, "Metric '#{key}' doesn't offer all_time. Pass start_date and end_date as YYYY-MM-DD."
+      end
       return unless point_in_time?
 
       today = Time.use_zone(time_range.time_zone) { Time.zone.today }
@@ -212,6 +220,12 @@ module PostcoAnalytics
       unknown = reader ? dimensions - reader.supported_dimensions : []
       if unknown.any?
         raise ArgumentError, "#{key}: its reader cannot break down by #{unknown.join(", ")}"
+      end
+
+      { point_in_time: @point_in_time, all_time: @all_time }.each do |flag, value|
+        next if [true, false].include?(value)
+
+        raise ArgumentError, "#{key}: #{flag} must be true or false, got #{value.inspect}"
       end
 
       if point_in_time? && (grains != ["total"] || operations.include?(:compare) || additive? || all_time?)

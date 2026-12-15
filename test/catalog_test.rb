@@ -288,4 +288,20 @@ class CatalogTest < Minitest::Test
 
     assert_equal("fake.rating: all_time needs the catalog's data_start", error.message)
   end
+
+  def test_refuses_flags_that_are_not_true_or_false
+    [:point_in_time, :all_time].each do |flag|
+      error = assert_raises(ArgumentError) do
+        build({ "fake.open" => FakeProduct.definition(reader: FakeProduct::Facts.with, flag => "yes") })
+      end
+
+      assert_equal("fake.open: #{flag} must be true or false, got \"yes\"", error.message)
+    end
+  end
+
+  def test_names_the_basis_of_a_freshness_hook_that_cannot_be_called
+    error = assert_raises(ArgumentError) { build({}, freshness: { "nightly_rollup" => { max_staleness_seconds: 5 } }) }
+
+    assert_equal('freshness "nightly_rollup" must take the shop: ->(shop) { ... }', error.message)
+  end
 end

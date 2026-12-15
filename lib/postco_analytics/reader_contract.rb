@@ -38,7 +38,7 @@ module PostcoAnalytics
 
         assert_equal(
           Value.integer(expected, unit: metric.unit),
-          contract_answer(metric, shop, range)[:value],
+          contract_total(metric, shop, range),
           "#{metric.key}: the total is not what the one seeded fact gives (another shop's fact was seeded too)",
         )
       end
@@ -132,13 +132,13 @@ module PostcoAnalytics
     def test_reader_contract_keeps_a_blank_fact_in_the_headline_only
       skip("reader_contract_seed_blank is not defined") unless respond_to?(:reader_contract_seed_blank, true)
 
-      contract_metrics.reject(&:point_in_time?).each do |metric|
+      contract_metrics.each do |metric|
         contract_split_dimensions(metric).each do |dimension|
           shop = reader_contract_shop(time_zone: ZONES.first)
-          expected = reader_contract_seed_blank(metric, dimension, shop, at: local_noon(DAY, ZONES.first))
+          at, range = contract_moment(metric)
+          expected = reader_contract_seed_blank(metric, dimension, shop, at: at)
           next if expected.nil?
 
-          range = contract_range(DAY, DAY, ZONES.first)
           if metric.supports?(:breakdown)
             groups = contract_query(metric, shop, range).breakdown(dimension: dimension, limit: 1)[:groups]
             assert_empty(groups, "#{metric.key}: a fact with no #{dimension} landed in a group")
@@ -249,9 +249,12 @@ module PostcoAnalytics
       [Time.current, TimeRange.resolve(time_zone: ZONES.first, relative_range: "today")]
     end
 
-    # Through the service, so a catalog hook or the today-only rule that fails shows here.
-    def contract_answer(metric, shop, range)
-      QueryService.new(shop: shop, metric: metric, time_range: range, correlation_id: "reader-contract").call[:data][:total]
+    # A figure for right now goes through the service, so its today-only rule runs too.
+    def contract_total(metric, shop, range)
+      return Value.integer(contract_query(metric, shop, range).total, unit: metric.unit) unless metric.point_in_time?
+
+      QueryService.new(shop: shop, metric: metric, time_range: range, correlation_id: "reader-contract")
+        .call[:data][:total][:value]
     end
 
     def contract_query(metric, shop, range, grain: "total", filters: {})

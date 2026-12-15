@@ -160,6 +160,7 @@ class ControllerTest < Minitest::Test
       ["query", { **valid, grain: nil, filters: nil, relative_range: "" }],
       ["query", { **valid, filters: { country: "MY" } }],
       ["compare", { metric: "fake.orders", period_a: { start_date: "2026-05-01", end_date: "2026-05-31" }, period_b: june, limit: nil, dimension: nil }],
+      ["compare", { metric: "fake.orders", period_a: { start_date: "2026-05-01", end_date: "2026-05-31" }, period_b: june, limit: [5] }],
     ].each { |operation, params| assert_equal(200, request("POST", "/v1/#{operation}", params).first, params.inspect) }
   end
 

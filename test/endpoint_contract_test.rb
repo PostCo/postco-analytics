@@ -33,3 +33,10 @@ class EndpointContractTest < ActionDispatch::IntegrationTest
   def analytics_contract_path = "/analytics"
   def analytics_contract_headers = {}
 end
+
+# The catalog allows a breakdown metric with no dimensions; the kit still tests every argument.
+class EndpointContractWithoutDimensionsTest < EndpointContractTest
+  CATALOG = FakeProduct.catalog(definitions: { "fake.orders" => FakeProduct.definition(reader: FakeProduct::Facts.with) })
+
+  def analytics_contract_catalog = CATALOG
+end

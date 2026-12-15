@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "active_support/json"
+require "postco_analytics/controller"
 
 module PostcoAnalytics
   # Checks a product runs against its real figure endpoints: an argument of the wrong JSON type is
@@ -28,11 +29,6 @@ module PostcoAnalytics
       "period_a" => (NOT_AN_OBJECT + NOT_TEXT.map { |value| { "start_date" => value, "end_date" => "2026-05-07" } }).freeze,
       "period_b" => (NOT_AN_OBJECT + NOT_TEXT.map { |value| { "relative_range" => value } }).freeze,
     }.freeze
-    ARGUMENTS = {
-      query: ["metric", "relative_range", "start_date", "end_date", "grain", "filters"],
-      breakdown: ["metric", "relative_range", "start_date", "end_date", "dimension", "limit", "filters"],
-      compare: ["metric", "period_a", "period_b", "dimension", "limit", "filters"],
-    }.freeze
 
     def test_analytics_contract_lists_the_metrics
       get("#{analytics_contract_path}/metrics", headers: analytics_contract_headers)
@@ -40,7 +36,13 @@ module PostcoAnalytics
       assert_equal(200, response.status, "the listing did not answer: #{response.body}")
     end
 
-    ARGUMENTS.each do |operation, arguments|
+    def test_analytics_contract_refuses_a_class_of_the_wrong_type
+      get("#{analytics_contract_path}/metrics?class[]=aggregate", headers: analytics_contract_headers)
+
+      assert_equal(400, response.status, "class as a list: #{response.body}")
+    end
+
+    Controller::ARGUMENTS.each do |operation, arguments|
       define_method(:"test_analytics_contract_#{operation}_refuses_arguments_of_the_wrong_type") do
         metric = analytics_contract_catalog.all.find { |candidate| candidate.supports?(operation) }
         skip("no metric offers #{operation}") if metric.nil?
@@ -58,10 +60,10 @@ module PostcoAnalytics
     # Everything else is valid, so only the argument under test can be what is refused.
     def contract_arguments(operation, metric, name)
       valid = { "metric" => metric.key }
-      return valid.merge("period_a" => EARLIER, "period_b" => PERIOD) if operation == :compare
-
-      valid.merge!(PERIOD) unless name == "relative_range"
-      valid["dimension"] = metric.dimensions.first if operation == :breakdown
+      valid.merge!(PERIOD) unless operation == :compare || name == "relative_range"
+      valid.merge!("period_a" => EARLIER, "period_b" => PERIOD) if operation == :compare
+      # A limit is read only with a dimension; types are checked before whether the metric has it.
+      valid["dimension"] = metric.dimensions.first || "any" if operation == :breakdown || name == "limit"
       valid
     end
 

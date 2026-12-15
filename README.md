@@ -69,7 +69,8 @@ The gem divides a Fraction once, at the end, per total, bucket and group: an ave
 into whole cents (half to even), an `average` into tenths (half up, `exponent: 1`), a ratio into
 ten-thousandths (`exponent: 4`). Return the parts, never a divided figure, so weeks, months and
 totals divide the sums. A ratio cannot offer `compare`. An `average` can: the change is between the
-two figures as shown, and is null when only one period has rows.
+two figures as shown, and is null when only one period has rows. A period, bucket or group with no rows
+shows `0.0`.
 
 Inside a reader: `shop`, `metric`, `time_range` (`start_date`, `end_date`, `time_zone`),
 `period_range` (the range as zoned times), `filters` and `filter_values(key)` (the validated
@@ -110,10 +111,12 @@ A metric may also set:
 | Key | Meaning |
 |---|---|
 | `time_basis: "offered_at"` | the timestamp this metric is dated by, when it differs from the catalog's |
-| `all_time: true` | it answers `relative_range: "all_time"`, from the catalog's `data_start` to today, with no 400-day limit. Not in `compare` |
+| `all_time: true` | it answers `relative_range: "all_time"`, from the catalog's `data_start` to today, with no 400-day limit. Not in `compare`. Give the catalog a `statement_timeout`: nothing else bounds the read |
 | `point_in_time: true` | a figure for right now, such as points held. It answers today only. Grains must be `["total"]`, with no `:compare` |
 
 `describe_metric` and `list_metrics` show `all_time` and `point_in_time` only on metrics that set them.
+The MCP Worker accepts only the `relative_range` values in its own list, so an AI can't send `today` or
+`all_time` until that list has them; `today` also works as a `start_date` and `end_date`.
 
 | Hook | Called as | Returns |
 |---|---|---|
@@ -123,7 +126,7 @@ A metric may also set:
 | `currency_eras:` | `(shop, time_zone:, period:)` | a `PostcoAnalytics::CurrencyEras`; optional, defaults to the shop's one currency for all time |
 | `data_start:` | `(shop, time_zone:)` | the first date the shop has data, or nil; with `data_start_name:` ("first order"). It must be the earliest date **any** metric can count, or `all_time` leaves facts out. Setting it also makes earlier ranges answer `range_before_onboarding`, and adds a note to comparisons that start before it |
 | `filter_vocabulary:` | a class: `KINDS`, `.new(shop:)`, `#validate!(kind, key, values)` | the accepted values, normalised, as a non-empty Array; raise `PostcoAnalytics::FilterNotAllowedError` for a bad one. Values arrive as text |
-| `freshness:` | `{ basis => ->(shop) { ... } }` | `{ max_staleness_seconds:, next_refresh_at: }` for each reader's `FRESHNESS_BASIS`. It runs in every listing, so it must answer for every shop, one that has never synced included |
+| `freshness:` | `{ basis => ->(shop) { ... } }` | `{ max_staleness_seconds:, next_refresh_at: }` for each reader's `FRESHNESS_BASIS`. A listing calls it once per metric, so cache its lookup, and it must answer for every shop, one that has never synced included |
 | `statement_timeout:` | `(seconds, &block)` | runs the block under a database timeout; raise `PostcoAnalytics::QueryCanceled` when it fires |
 | `week_start:` | a symbol | the first day of a week bucket; `:sunday` by default |
 

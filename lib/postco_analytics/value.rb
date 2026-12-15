@@ -58,7 +58,8 @@ module PostcoAnalytics
       money = Money.new(integer, currency.to_s.upcase.presence)
       {
         value: integer,
-        formatted: money.format(sign_before_symbol: money.currency.symbol_first?),
+        # Not Money's own sign, which lands by the symbol in currencies that put it last.
+        formatted: money.negative? ? "-#{money.abs.format}" : money.format,
         currency: money.currency.iso_code,
         exponent: money.currency.exponent.to_i,
       }

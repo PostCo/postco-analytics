@@ -17,14 +17,18 @@
   positive. Only a negative earlier figure answers differently.
 - A split comparison no longer says `no_data` when its rows all have a blank value for the dimension.
 - Negative money puts the minus sign first in every currency, whatever the app's Money settings.
-- An argument of the wrong JSON type answers 400 `invalid_argument` instead of 500.
+- An argument of the wrong JSON type answers 400 `invalid_argument` and names the type expected. Most
+  answered 500. A `metric` that isn't a string was 404 `unknown_metric`, a `dimension` was
+  `dimension_not_allowed`, and a list or object inside a filter was `filter_not_allowed`. A period sent as
+  a list of pairs used to be accepted.
 - Under `postco_mcp_resource`, a refusal is audited with its own code instead of `success`.
-- The refusal for an unknown `relative_range` lists `today` and `all_time` too.
+- The refusal for an unknown `relative_range` names `today` and `all_time` too.
 
 ### Added
 
 - Unit `average`, shown to one decimal, which may be compared.
 - Metric keys `all_time: true`, `point_in_time: true` and `time_basis:`.
-- Relative ranges `today` and `all_time`.
+- Relative ranges `today` and `all_time`. The MCP Worker must add them to its list before an AI can send
+  them. `TimeRange::RELATIVE_RANGES` is unchanged.
 - `DataNotReadyError`: 409 `data_not_ready`.
 - `PostcoAnalytics::EndpointContract`, and the optional `reader_contract_seed_blank` in `ReaderContract`.

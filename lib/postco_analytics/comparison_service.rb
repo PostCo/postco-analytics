@@ -29,6 +29,7 @@ module PostcoAnalytics
     # The operation, then this operation's own arguments, then the filters.
     def call
       metric.supports!(:compare, "cannot be compared across periods.")
+      refuse_all_time!
       validate_dimension!
       validate_period_order!
       @filters = FilterSet.new(shop: shop, metric: metric).validate!(@requested_filters || {})
@@ -65,13 +66,13 @@ module PostcoAnalytics
 
       # Ranked by the later period.
       ranked = labels.sort_by do |label|
-        [-integer(groups_b.fetch(label, absent)), -integer(groups_a.fetch(label, absent)), label]
+        [-integer(groups_b.fetch(label, metric.zero)), -integer(groups_a.fetch(label, metric.zero)), label]
       end
       shown = ranked.first(resolved_limit)
 
       groups = shown.map do |label|
-        a = groups_a.fetch(label, absent)
-        b = groups_b.fetch(label, absent)
+        a = groups_a.fetch(label, metric.zero)
+        b = groups_b.fetch(label, metric.zero)
         { group: label, period_a: value(a), period_b: value(b), **change(a, b) }
       end
 
@@ -99,9 +100,13 @@ module PostcoAnalytics
       }
     end
 
+    # Capped per period, so a group past the cap in one period counts as zero there. An average of
+    # zero would be a false figure, and averages tie too often for the cap to drop the smallest.
     def grouped(period)
+      limit = metric.average? ? Float::INFINITY : Limits::MAX_BREAKDOWN_GROUPS
+
       query_for(period)
-        .breakdown(dimension: dimension, limit: Limits::MAX_BREAKDOWN_GROUPS)[:groups]
+        .breakdown(dimension: dimension, limit: limit)[:groups]
         .to_h { |group| [group[:group], group[:amount]] }
     end
 
@@ -112,9 +117,6 @@ module PostcoAnalytics
     def query_for(period)
       MetricQuery.new(shop: shop, metric: metric, time_range: period, filters: filters)
     end
-
-    # What a group missing from one period counts as there.
-    def absent = metric.average? ? Fraction.zero : 0
 
     def side(period, amount)
       { range: period.to_h, **value(amount) }
@@ -205,6 +207,14 @@ module PostcoAnalytics
     # Period B's zone, which is the one the envelope reports as `time_zone`.
     def data_window
       @data_window ||= DataWindow.new(shop: shop, catalog: metric.catalog, time_zone: period_b.time_zone)
+    end
+
+    def refuse_all_time!
+      name = { period_a: period_a, period_b: period_b }.find { |_name, period| period.all_time? }&.first
+      return if name.nil?
+
+      raise InvalidArgumentError,
+        "#{name} can't be all_time: a comparison needs two periods. Pass start_date and end_date as YYYY-MM-DD."
     end
 
     def validate_dimension!

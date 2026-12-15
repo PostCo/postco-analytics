@@ -141,4 +141,13 @@ class ValueTest < Minitest::Test
 
     assert_equal("an average must be a PostcoAnalytics::Fraction, got 4", error.message)
   end
+
+  def test_the_minus_sign_comes_first_under_an_app_wide_format
+    rules = Money.default_formatting_rules
+    Money.default_formatting_rules = { format: "%n %u" }
+
+    assert_equal("-1,234.56 $", Value.encode(-123_456, unit: "minor_currency_units", currency: "USD")[:formatted])
+  ensure
+    Money.default_formatting_rules = rules
+  end
 end

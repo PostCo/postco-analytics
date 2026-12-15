@@ -75,7 +75,7 @@ module PostcoAnalytics
       attributes = (attributes || {}).transform_keys(&:to_s)
 
       {
-        groups: ranked.first(limit).map do |label, amount|
+        groups: ranked.first([limit, ranked.size].min).map do |label, amount|
           row = { group: label.to_s, amount: amount }
           extra = attributes[label.to_s]
           extra ? row.merge(attributes: checked_attributes(extra)) : row

@@ -123,4 +123,11 @@ class TimeRangeTest < Minitest::Test
 
     assert_equal("all_time isn't available here. Pass start_date and end_date as YYYY-MM-DD.", error.message)
   end
+
+  # Tapir works out these dates itself from this list, so it holds only the ranges it knows.
+  def test_the_shared_list_of_relative_ranges_is_unchanged
+    assert_equal(13, TimeRange::RELATIVE_RANGES.size)
+    refute_includes(TimeRange::RELATIVE_RANGES, "today")
+    refute_includes(TimeRange::RELATIVE_RANGES, "all_time")
+  end
 end
