@@ -66,6 +66,21 @@ class ReaderContractCatchesTest < Minitest::Test
   # Kept out of the suite's own run: it is only here to be run below.
   Minitest::Runnable.runnables.delete(BrokenProduct)
 
+  # Stamps each fact with the date of the time it is given, as a product's rollup job would.
+  class StampedDays < ReaderContractTest
+    def reader_contract_seed(metric, shop, at:, **options)
+      super(metric, shop, at: at.to_date.in_time_zone(shop.time_zone), **options)
+    end
+  end
+
+  Minitest::Runnable.runnables.delete(StampedDays)
+
+  def test_the_repeated_hour_is_seeded_at_a_time_in_the_shops_zone
+    result = StampedDays.new("test_reader_contract_counts_the_hour_repeated_at_midnight_on_its_own_day").run
+
+    assert_predicate(result, :passed?, result.failures.map(&:message).join("\n"))
+  end
+
   def test_a_reader_cutting_days_in_utc_fails_the_day_boundary_check
     result = BrokenProduct.new("test_reader_contract_counts_each_day_in_the_shops_time_zone").run
 
