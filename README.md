@@ -53,7 +53,7 @@ What a reader returns:
 | `total` | one figure |
 | `daily` (with `DailyRollup`) | `{ Date => figure }` per shop-local day; the gem buckets it into day, week (from `week_start`, Sunday by default) and month, zero-filled |
 | `series` (without `DailyRollup`) | `{ Date => figure }`, every bucket of the range, keyed by its first day |
-| `breakdown(dimension:)` | `[{ label => figure }, { label => { name: ... } }]`: the groups, and attributes shown beside each group (keys matched as text; they may not be `group`, `value`, `formatted`, `currency` or `exponent`) |
+| `breakdown(dimension:)` | `[{ label => figure }, { label => { name: ... } }]`: the groups, and attributes shown beside each group, in a breakdown and in a split comparison (keys matched as text; they may not be `group`, `value`, `formatted`, `currency`, `exponent`, `period_a`, `period_b`, `absolute_change`, `relative_change` or `relative_change_formatted`). A comparison shows the later period's, so use them to describe the group, not the period |
 
 A figure is one of:
 

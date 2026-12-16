@@ -158,4 +158,15 @@ class BreakdownServiceTest < Minitest::Test
     error = assert_raises(ArgumentError) { breakdown_with(Clashing) }
     assert_match(/x.y: breakdown attributes value would replace the row's own fields/, error.message)
   end
+
+  class ClashingWithComparison < FakeProduct::Facts
+    def breakdown(dimension:) = [super.first, { "MY" => { "period_a" => "x" } }]
+  end
+
+  def test_refuses_attributes_that_would_replace_a_split_comparisons_figures
+    record("MY")
+
+    error = assert_raises(ArgumentError) { breakdown_with(ClashingWithComparison) }
+    assert_match(/breakdown attributes period_a would replace/, error.message)
+  end
 end

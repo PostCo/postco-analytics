@@ -57,9 +57,20 @@ module PostcoAnalytics
         "Query exceeded the #{Limits::MAX_EXECUTION_SECONDS} second limit. Narrow the range or use a coarser grain."
     end
 
-    RESERVED_ATTRIBUTES = [:group, :value, :formatted, :currency, :exponent].freeze
+    RESERVED_ATTRIBUTES = [
+      :group,
+      :value,
+      :formatted,
+      :currency,
+      :exponent,
+      :period_a,
+      :period_b,
+      :absolute_change,
+      :relative_change,
+      :relative_change_formatted,
+    ].freeze
 
-    # Attributes sit beside the figure in a breakdown row, so they may not replace it.
+    # Attributes sit beside the figures in a breakdown or split comparison row, so they may not replace it.
     def checked_attributes(extra)
       clash = extra.keys.map(&:to_sym) & RESERVED_ATTRIBUTES
       return extra if clash.empty?

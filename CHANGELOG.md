@@ -2,7 +2,14 @@
 
 ## 0.2.1
 
-No answer changes until a reader returns a `Sum`.
+### Answers that change
+
+- A split comparison shows each group's attributes, such as `name`, beside its figures, as a breakdown does. A
+  group in both periods shows the later period's. Every reader that already gives attributes gets this.
+- A reader's attributes may no longer be named `period_a`, `period_b`, `absolute_change`, `relative_change` or
+  `relative_change_formatted`.
+
+Nothing else changes until a reader returns a `Sum`.
 
 ### Added
 

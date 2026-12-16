@@ -60,8 +60,10 @@ module PostcoAnalytics
     end
 
     def grouped_comparison
-      groups_a = grouped(period_a)
-      groups_b = grouped(period_b)
+      rows_a = grouped(period_a)
+      rows_b = grouped(period_b)
+      groups_a = rows_a.transform_values { |row| row[:amount] }
+      groups_b = rows_b.transform_values { |row| row[:amount] }
       labels = (groups_a.keys | groups_b.keys)
 
       # Ranked by the later period.
@@ -73,7 +75,8 @@ module PostcoAnalytics
       groups = shown.map do |label|
         a = groups_a.fetch(label, metric.zero)
         b = groups_b.fetch(label, metric.zero)
-        { group: label, period_a: value(a), period_b: value(b), **change(a, b) }
+        attributes = (rows_b[label] || rows_a[label])[:attributes] || {}
+        { group: label, period_a: value(a), period_b: value(b), **change(a, b) }.merge(attributes)
       end
 
       # The metric's own total, never the sum of the groups: groups may overlap, leave out rows
@@ -105,7 +108,7 @@ module PostcoAnalytics
     def grouped(period)
       query_for(period)
         .breakdown(dimension: dimension, limit: nil)[:groups]
-        .to_h { |group| [group[:group], group[:amount]] }
+        .index_by { |row| row[:group] }
     end
 
     def integer(amount)
