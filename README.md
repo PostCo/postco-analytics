@@ -11,7 +11,7 @@ The gem owns dates, validation, ranking, change math, value encoding, the envelo
 
 ```ruby
 # Gemfile
-gem "postco_analytics", git: "https://github.com/PostCo/postco-analytics.git", tag: "v0.2.0"
+gem "postco_analytics", git: "https://github.com/PostCo/postco-analytics.git", tag: "v0.2.1"
 ```
 
 Set Money's defaults once, app-wide, as Tapir does; the gem formats every amount with them. The gem puts
@@ -59,8 +59,8 @@ A figure is one of:
 
 | Unit | Figure |
 |---|---|
-| `count` | Integer |
-| `minor_currency_units` | Integer in cents, never a `Money` object or a Float |
+| `count` | Integer, or a `PostcoAnalytics::Sum` |
+| `minor_currency_units` | Integer in cents, never a `Money` object or a Float; or a `PostcoAnalytics::Sum` |
 | `minor_currency_units`, an average | `PostcoAnalytics::Fraction.new(numerator: cents, denominator: count)` |
 | `average` | `PostcoAnalytics::Fraction.new(numerator: sum, denominator: count)`, shown to one decimal (`4.4`) |
 | `ratio` | `PostcoAnalytics::Fraction.new(numerator: part, denominator: whole)` |
@@ -72,6 +72,21 @@ totals divide the sums. A ratio cannot offer `compare`. An `average` can: the ch
 two figures as shown, and is null when either period has no rows. A period, bucket or group with no
 rows has no average, so its `value` and `formatted` are null; an average amount of money or a ratio
 shows 0 there.
+
+A plain 0 is reported as no data. Where a figure can be 0 although rows matched, such as amounts that
+cancel out, return the row count with it, and only a period without rows says `no_data`:
+
+```ruby
+COLUMNS = [Arel.sql("SUM(impact_cents)"), Arel.sql("COUNT(impact_cents)")].freeze
+
+def total = figure(*scope.pick(*COLUMNS))
+def daily = scope.group(:local_date).pluck(:local_date, *COLUMNS).to_h { |date, *parts| [date, figure(*parts)] }
+def figure(cents, rows) = PostcoAnalytics::Sum.new(amount: cents, rows: rows)
+```
+
+Count the rows that have an amount, so `COUNT(column)` where the column can be NULL. Use a `Sum` for every
+day of `daily`, or for none: a `Sum` refuses to be added to a plain number. Ruby's `sum` starts from 0, so
+add sources with `.sum(PostcoAnalytics::Sum.zero)`.
 
 Inside a reader: `shop`, `metric`, `time_range` (`start_date`, `end_date`, `time_zone`),
 `period_range` (the range as zoned times), `filters` and `filter_values(key)` (the validated
@@ -199,6 +214,15 @@ class AnalyticsReaderContractTest < ActiveSupport::TestCase
     create(:order, shop: shop, placed_at: at, total_cents: 1_500, country_code: nil)
     metric.money? ? 1_500 : 1
   end
+
+  # Optional: facts whose figure is 0, such as amounts that cancel out. nil where it can't be 0 with rows.
+  def reader_contract_seed_zero(metric, shop, at:)
+    return unless metric.money?
+
+    [1_500, -1_500].each { |cents| create(:order, shop: shop, placed_at: at, total_cents: cents) }
+    RollupJob.perform_now(shop, at.to_date)
+    0
+  end
 end
 ```
 
@@ -211,7 +235,8 @@ For every metric it checks that:
 - every filter keeps the seeded fact for a matching value and drops it for another, with values sent as text;
 - a split comparison keeps the unsplit headline, running the services and the catalog's hooks;
 - an `all_time` metric's first fact is not before the catalog's `data_start`;
-- a fact with a blank dimension is in no group and still in the headline (with `reader_contract_seed_blank`).
+- a fact with a blank dimension is in no group and still in the headline (with `reader_contract_seed_blank`);
+- rows that add up to 0 are not reported as no data, and a range without rows is (with `reader_contract_seed_zero`).
 
 A `point_in_time` metric is seeded now and read today, and skips the checks on days, series and months.
 

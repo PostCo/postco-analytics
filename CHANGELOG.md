@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.1
+
+No answer changes until a reader returns a `Sum`.
+
+### Added
+
+- `PostcoAnalytics::Sum.new(amount:, rows:)`, which a reader may return in place of an Integer. A total,
+  series or comparison that is 0 although rows matched then has no `empty_reason`; with no rows it still
+  says `no_data`.
+- The optional `reader_contract_seed_zero` in `ReaderContract`. Without it, the new check is skipped.
+
+### Upgrading
+
+- `~> 0.2.0` accepts this version. An engine that returns a `Sum` pins `~> 0.2.1`, and the app it is mounted in
+  moves its Gemfile tag to `v0.2.1` before or with that engine's release.
+
 ## 0.2.0
 
 ### Upgrading from 0.1.0

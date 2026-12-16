@@ -18,6 +18,11 @@ module PostcoAnalytics
   #   reader_contract_seed_blank(metric, dimension, shop, at:) -> as reader_contract_seed, but the
   #       fact has no value for that dimension; nil where the dimension always has one, or
   #       where the reader gives blank values a group of their own
+  #
+  # and, where a figure can be 0 although rows matched (edits that add and refund the same amount):
+  #
+  #   reader_contract_seed_zero(metric, shop, at:) -> record facts at that time whose figure is 0,
+  #       and return that 0; nil where the metric can't be 0 with rows
   module ReaderContract
     ZONES = ["Asia/Kuala_Lumpur", "America/Los_Angeles"].freeze
     DAY = Date.new(2026, 6, 10)
@@ -155,6 +160,25 @@ module PostcoAnalytics
       end
     end
 
+    # Rows that add up to 0 are an answer; a range no rows matched, another shop's aside, is not.
+    def test_reader_contract_tells_a_real_zero_from_no_rows
+      skip("reader_contract_seed_zero is not defined") unless respond_to?(:reader_contract_seed_zero, true)
+
+      seeded = contract_metrics.count do |metric|
+        shop = reader_contract_shop(time_zone: ZONES.first)
+        at, range = contract_moment(metric)
+        figure = reader_contract_seed_zero(metric, shop, at: at)
+        next if figure.nil?
+
+        assert_equal(0, figure, "#{metric.key}: reader_contract_seed_zero must give 0")
+        assert_contract_zero(metric, shop, range)
+        assert_contract_no_rows(metric, shop) unless metric.point_in_time?
+        true
+      end
+
+      assert_operator(seeded, :>, 0, "reader_contract_seed_zero seeded no metric, so this checks nothing")
+    end
+
     # Values go through FilterSet as text, as the controller sends them.
     def test_reader_contract_filters_keep_and_drop_the_seeded_fact
       contract_metrics.each do |metric|
@@ -231,6 +255,38 @@ module PostcoAnalytics
     end
 
     private
+
+    def assert_contract_zero(metric, shop, range)
+      contract_answers(metric, shop, range).each do |name, data, empty_reason|
+        values = data[:series] ? data[:series].map { |point| point[:value] }.uniq : [data[:total][:value]]
+
+        assert_equal([0], values, "#{metric.key}: the #{name} is not 0 for the facts reader_contract_seed_zero recorded")
+        assert_nil(empty_reason, "#{metric.key}: the #{name} says no data for rows that add up to 0")
+      end
+      return unless metric.supports?(:compare)
+
+      comparison = contract_compare(metric, shop, contract_range(DAY - 20, DAY - 15, ZONES.first), range)
+      assert_nil(comparison[:meta][:empty_reason], "#{metric.key}: a comparison says no data for rows that add up to 0")
+    end
+
+    def assert_contract_no_rows(metric, shop)
+      other = reader_contract_shop(time_zone: ZONES.first)
+      reader_contract_seed_zero(metric, other, at: local_noon(DAY - 17, ZONES.first))
+
+      contract_answers(metric, shop, contract_range(DAY - 20, DAY - 15, ZONES.first)).each do |name, _data, empty_reason|
+        refute_nil(empty_reason, "#{metric.key}: the #{name} reports rows in a range without any")
+      end
+    end
+
+    # Each grain's name, data and empty_reason, through the real service.
+    def contract_answers(metric, shop, range)
+      (metric.grains & Limits::GRAINS).map do |grain|
+        answer = QueryService.new(
+          shop: shop, metric: metric, time_range: range, grain: grain, correlation_id: "reader-contract",
+        ).call
+        [grain == "total" ? "total" : "#{grain} series", answer[:data], answer[:meta][:empty_reason]]
+      end
+    end
 
     def contract_metrics
       reader_contract_catalog.all.select { |metric| metric.supports?(:query) }

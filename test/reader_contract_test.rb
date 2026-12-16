@@ -210,6 +210,120 @@ class ReaderContractCatchesTest < Minitest::Test
     assert_match(/fake.orders: a fact with no country landed in a group/, result.failures.first.message)
   end
 
+  # A reader whose facts add up to 0. Readers below break it one way at a time.
+  class Net < FakeProduct::Facts
+    private
+
+    def value_of(rows) = PostcoAnalytics::Sum.new(amount: rows.sum(&:amount), rows: rows.size)
+  end
+
+  # Says 0 for rows that cancel out, without saying there were any.
+  class PlainNet < Net
+    private
+
+    def value_of(rows) = rows.sum(&:amount)
+  end
+
+  # Claims a row on every day of the range.
+  class RowEveryDay < Net
+    def daily
+      (time_range.start_date..time_range.end_date).index_with { PostcoAnalytics::Sum.new(amount: 0, rows: 1) }.merge(super)
+    end
+  end
+
+  # Counts rows of every shop.
+  class EveryShopsRows < Net
+    def total = PostcoAnalytics::Sum.new(amount: super.amount, rows: FakeProduct.facts.count { |fact| period_range.cover?(fact.at) })
+  end
+
+  class OpenNet < FakeProduct::OpenFacts
+    private
+
+    def value_of(rows) = PostcoAnalytics::Sum.new(amount: rows.sum(&:amount), rows: rows.size)
+  end
+
+  class ZeroSeeded < ReaderContractTest
+    READER = Net
+
+    def reader_contract_catalog
+      @reader_contract_catalog ||= FakeProduct.catalog(
+        definitions: { "fake.net" => FakeProduct.definition(unit: "minor_currency_units", reader: self.class::READER.with) },
+      )
+    end
+
+    def reader_contract_seed_zero(_metric, shop, at:)
+      [1_000, -1_000].each { |amount| FakeProduct.record(shop: shop, at: at, amount: amount) }
+      0
+    end
+  end
+
+  class ZeroUnreported < ZeroSeeded
+    READER = PlainNet
+  end
+
+  class ZeroEveryDay < ZeroSeeded
+    READER = RowEveryDay
+  end
+
+  class ZeroEveryShop < ZeroSeeded
+    READER = EveryShopsRows
+  end
+
+  class ZeroRightNow < ZeroSeeded
+    def reader_contract_catalog
+      @reader_contract_catalog ||= FakeProduct.catalog(
+        definitions: {
+          "fake.open_net" => FakeProduct.definition(
+            unit: "minor_currency_units", grains: ["total"], operations: [:query], reader: OpenNet.with, point_in_time: true,
+          ),
+        },
+      )
+    end
+  end
+
+  class ZeroNeverSeeded < ZeroSeeded
+    def reader_contract_seed_zero(*, **) = nil
+  end
+
+  class ZeroMisSeeded < ZeroSeeded
+    def reader_contract_seed_zero(_metric, shop, at:)
+      FakeProduct.record(shop: shop, at: at, amount: 1_000)
+      1_000
+    end
+  end
+
+  [ZeroSeeded, ZeroUnreported, ZeroEveryDay, ZeroEveryShop, ZeroRightNow, ZeroNeverSeeded, ZeroMisSeeded]
+    .each { |kit| Minitest::Runnable.runnables.delete(kit) }
+
+  def run_zero_check(kit) = kit.new("test_reader_contract_tells_a_real_zero_from_no_rows").run
+
+  def test_a_reader_reporting_its_rows_passes_the_zero_check
+    [ZeroSeeded, ZeroRightNow].each do |kit|
+      result = run_zero_check(kit)
+
+      assert(result.passed?, "#{kit}: #{result.failures.map(&:message).join}")
+    end
+  end
+
+  def test_the_zero_check_is_skipped_without_its_seed
+    assert(run_zero_check(ReaderContractTest).skipped?)
+  end
+
+  {
+    ZeroUnreported => /fake.net: the total says no data for rows that add up to 0/,
+    ZeroEveryDay => /fake.net: the day series reports rows in a range without any/,
+    ZeroEveryShop => /fake.net: the total reports rows in a range without any/,
+    ZeroNeverSeeded => /reader_contract_seed_zero seeded no metric/,
+    ZeroMisSeeded => /fake.net: reader_contract_seed_zero must give 0/,
+  }.each do |kit, message|
+    define_method("test_#{kit.name.demodulize.underscore}_fails_the_zero_check") do
+      result = run_zero_check(kit)
+
+      refute(result.passed?)
+      assert_match(message, result.failures.first.message)
+    end
+  end
+
   def test_the_same_reader_still_passes_the_checks_it_does_not_break
     result = BrokenProduct.new("test_reader_contract_refuses_an_unknown_filter").run
 

@@ -2,12 +2,12 @@
 
 module PostcoAnalytics
   # Buckets daily values into the grain asked for, zero-filled across the range. Only for
-  # values that may be added together: counts, money, and the two parts of a Fraction.
+  # values that may be added together: counts, money, Sums, and the two parts of a Fraction.
   module Rollup
     extend self
 
-    # @param daily [Hash{Date => Integer, Fraction}] one value per shop-local day
-    # @return [Hash{Date => Integer, Fraction}] the first day of each bucket, in order
+    # @param daily [Hash{Date => Integer, Sum, Fraction}] one value per shop-local day
+    # @return [Hash{Date => Integer, Sum, Fraction}] the first day of each bucket, in order
     # @param zero [Integer, Fraction] the value of a bucket with no days in it
     def series(daily, time_range:, grain:, week_start:, zero: 0)
       sums = {}
