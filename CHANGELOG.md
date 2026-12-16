@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.2.1
+
+### Answers that change
+
+- A split comparison shows each group's attributes, such as `name`, beside its figures, as a breakdown does. A
+  group in both periods shows the later period's. Every reader that already gives attributes gets this.
+- A reader's attributes may no longer be named `period_a`, `period_b`, `absolute_change`, `relative_change` or
+  `relative_change_formatted`.
+- Where clocks change at midnight, such as Santiago, Cairo, Beirut and Nuuk, a period that ends on that day now
+  ends with the day. It used to leave out the hour that repeats, or run on into the next day.
+
+Nothing else changes until a reader returns a `Sum`.
+
+### Added
+
+- `PostcoAnalytics::Sum.new(amount:, rows:)`, which a reader may return in place of an Integer. A total,
+  series or comparison that is 0 although rows matched then has no `empty_reason`; with no rows it
+  keeps the one it had.
+- The optional `reader_contract_seed_zero` in `ReaderContract`. Without it, the new check is skipped.
+- `ReaderContract` checks that a fact in the hour repeated at midnight counts on its own day only. Every app's
+  kit runs it.
+
+### Upgrading
+
+- `~> 0.2.0` accepts this version. An engine that returns a `Sum` pins `~> 0.2.1`, and the app it is mounted in
+  moves its Gemfile tag to `v0.2.1` before or with that engine's release.
+
 ## 0.2.0
 
 ### Upgrading from 0.1.0

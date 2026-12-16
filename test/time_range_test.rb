@@ -130,4 +130,36 @@ class TimeRangeTest < Minitest::Test
     refute_includes(TimeRange::RELATIVE_RANGES, "today")
     refute_includes(TimeRange::RELATIVE_RANGES, "all_time")
   end
+
+  def day_range(day, zone)
+    date = Date.parse(day)
+    PostcoAnalytics::TimeRange.new(start_date: date, end_date: date, time_zone: zone).to_time_range
+  end
+
+  # Santiago turns midnight back to 23:00, so 23:30 comes twice on 4 April.
+  def test_a_day_holds_the_hour_repeated_at_its_midnight
+    first, second = Time.utc(2026, 4, 5, 2, 30), Time.utc(2026, 4, 5, 3, 30)
+
+    [first, second].each { |at| assert(day_range("2026-04-04", "America/Santiago").cover?(at)) }
+    [first, second].each { |at| refute(day_range("2026-04-05", "America/Santiago").cover?(at)) }
+  end
+
+  # Nuuk skips from 23:00 to midnight, so 28 March has no 23:30.
+  def test_a_day_whose_last_hour_is_skipped_stops_at_midnight
+    at = Time.utc(2026, 3, 29, 1, 30)
+
+    refute(day_range("2026-03-28", "America/Nuuk").cover?(at))
+    assert(day_range("2026-03-29", "America/Nuuk").cover?(at))
+  end
+
+  def test_a_day_ends_on_its_own_date_just_before_the_next_begins
+    ["Asia/Kuala_Lumpur", "America/Santiago", "America/Nuuk", "America/Havana"].each do |zone|
+      (Date.new(2026, 1, 1)..Date.new(2026, 12, 31)).each do |date|
+        range = day_range(date.to_s, zone)
+
+        assert_equal(date, range.end.to_date, zone)
+        assert_equal(day_range((date + 1).to_s, zone).begin, range.end + Rational(1, 1_000_000_000), "#{zone} #{date}")
+      end
+    end
+  end
 end

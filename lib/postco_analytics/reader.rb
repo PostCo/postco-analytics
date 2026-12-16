@@ -66,7 +66,12 @@ module PostcoAnalytics
     end
 
     def merge_series(first, second)
-      first.merge(second) { |_period, a, b| a.is_a?(Fraction) ? a + b : a.to_i + b.to_i }
+      first.merge(second) do |_period, a, b|
+        case a
+        when Fraction, Sum then a + b
+        else a.to_i + b.to_i
+        end
+      end
     end
 
     def filter_values(key)

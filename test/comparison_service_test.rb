@@ -141,6 +141,46 @@ class ComparisonServiceTest < Minitest::Test
     assert_equal("country", result[:data][:dimension])
   end
 
+  # Names each country, with how it is written now in the later period. TH has no name.
+  class NamedCountries < FakeProduct::Facts
+    NAMES = { "MY" => "Malaysia", "SG" => "Singapore" }.freeze
+
+    def breakdown(dimension:)
+      groups, = super
+      attributes = NAMES.slice(*groups.keys).transform_values { |name| { name: name, as_of: time_range.end_date.to_s } }
+      [groups, attributes]
+    end
+  end
+
+  NAMED = FakeProduct.catalog(
+    definitions: { "fake.named" => FakeProduct.definition(dimensions: ["country"], reader: NamedCountries.with) },
+  )
+
+  def test_a_split_carries_each_groups_attributes_as_a_breakdown_does
+    { "MY" => ["2026-05-10", "2026-06-10", "2026-06-11"], "SG" => ["2026-05-10"], "TH" => ["2026-06-10"] }
+      .each { |country, days| days.each { |day| FakeProduct.record(shop: shop, at: at("#{day} 10:00"), country: country) } }
+    groups = PostcoAnalytics::ComparisonService.new(
+      shop: shop, metric: NAMED.fetch("fake.named"), period_a: may, period_b: june, dimension: "country", correlation_id: "req-1",
+    ).call[:data][:groups]
+
+    assert_equal(
+      {
+        group: "MY",
+        period_a: { value: 1, formatted: "1", currency: nil, exponent: nil },
+        period_b: { value: 2, formatted: "2", currency: nil, exponent: nil },
+        absolute_change: { value: 1, formatted: "1", currency: nil, exponent: nil },
+        relative_change: 1.0,
+        relative_change_formatted: "+100.0%",
+        name: "Malaysia",
+        as_of: "2026-06-30",
+      },
+      groups.first,
+    )
+    assert_equal({ "MY" => "Malaysia", "TH" => nil, "SG" => "Singapore" }, groups.to_h { |group| [group[:group], group[:name]] })
+    assert_equal("2026-05-31", groups.last[:as_of])
+    refute(groups.second.key?(:name))
+  end
+
   def test_truncates_groups_to_the_limit
     seed
     result = compare("fake.orders", period_a: may, period_b: june, dimension: "country", limit: 1)

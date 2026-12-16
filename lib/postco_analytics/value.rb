@@ -11,7 +11,7 @@ module PostcoAnalytics
     RATIO_EXPONENT = 4
     AVERAGE_EXPONENT = 1
 
-    # @param amount [Integer, Fraction] a count, an amount in minor currency units, or the two
+    # @param amount [Integer, Sum, Fraction] a count, an amount in minor currency units, or the two
     #   parts of a ratio, an average or an average amount of money
     def encode(amount, unit:, currency: nil)
       # No rows have no average: 0.0 would read as a real score. A ratio and an average amount of money show 0.
@@ -41,6 +41,8 @@ module PostcoAnalytics
       if ["ratio", "average"].include?(unit)
         raise ArgumentError, "#{unit == "average" ? "an" : "a"} #{unit} must be a PostcoAnalytics::Fraction, got #{amount.inspect}"
       end
+
+      amount = amount.amount if amount.is_a?(Sum)
       return amount if amount.is_a?(Integer)
       return 0 if amount.nil?
       return amount.to_i if amount.is_a?(Numeric) && amount == amount.to_i
@@ -48,9 +50,13 @@ module PostcoAnalytics
       raise ArgumentError, whole_number_message(amount, unit)
     end
 
-    # A Fraction is empty when it has nothing to divide by; a zero numerator is a real 0.
+    # A Fraction is empty when it has nothing to divide by; a zero numerator is a real 0. A Sum knows
+    # its rows. A plain 0 can't say, so it counts as empty.
     def empty?(amount)
-      amount.is_a?(Fraction) ? amount.empty? : amount.to_i.zero?
+      case amount
+      when Fraction, Sum then amount.empty?
+      else amount.to_i.zero?
+      end
     end
 
     def format_count(number)
