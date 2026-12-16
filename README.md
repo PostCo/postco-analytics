@@ -74,7 +74,7 @@ rows has no average, so its `value` and `formatted` are null; an average amount 
 shows 0 there.
 
 A plain 0 is reported as no data. Where a figure can be 0 although rows matched, such as amounts that
-cancel out, return the row count with it, and only a period without rows says `no_data`:
+cancel out, return the row count with it, and only a period without rows is reported as empty:
 
 ```ruby
 COLUMNS = [Arel.sql("SUM(impact_cents)"), Arel.sql("COUNT(impact_cents)")].freeze
@@ -84,7 +84,8 @@ def daily = scope.group(:local_date).pluck(:local_date, *COLUMNS).to_h { |date, 
 def figure(cents, rows) = PostcoAnalytics::Sum.new(amount: cents, rows: rows)
 ```
 
-Count the rows that have an amount, so `COUNT(column)` where the column can be NULL. Use a `Sum` for every
+Count the rows that have an amount, so `COUNT(column)` where the column can be NULL, and leave rows without one
+out of `breakdown`. The contract kit can't check that. Use a `Sum` for every
 day of `daily`, or for none: a `Sum` refuses to be added to a plain number. Ruby's `sum` starts from 0, so
 add sources with `.sum(PostcoAnalytics::Sum.zero)`.
 

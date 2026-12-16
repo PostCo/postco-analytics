@@ -19,7 +19,7 @@ module PostcoAnalytics
   #       fact has no value for that dimension; nil where the dimension always has one, or
   #       where the reader gives blank values a group of their own
   #
-  # and, where a figure can be 0 although rows matched (edits that add and refund the same amount):
+  # and, where a figure can be 0 although rows matched (amounts that cancel out):
   #
   #   reader_contract_seed_zero(metric, shop, at:) -> record facts at that time whose figure is 0,
   #       and return that 0; nil where the metric can't be 0 with rows
@@ -172,7 +172,7 @@ module PostcoAnalytics
 
         assert_equal(0, figure, "#{metric.key}: reader_contract_seed_zero must give 0")
         assert_contract_zero(metric, shop, range)
-        assert_contract_no_rows(metric, shop) unless metric.point_in_time?
+        assert_contract_no_rows(metric, shop)
         true
       end
 
@@ -266,14 +266,24 @@ module PostcoAnalytics
       return unless metric.supports?(:compare)
 
       comparison = contract_compare(metric, shop, contract_range(DAY - 20, DAY - 15, ZONES.first), range)
+      assert_equal(0, comparison[:data][:period_b][:value], "#{metric.key}: a comparison is not 0 for the same facts")
       assert_nil(comparison[:meta][:empty_reason], "#{metric.key}: a comparison says no data for rows that add up to 0")
     end
 
-    def assert_contract_no_rows(metric, shop)
+    # Another shop always has rows there: the seeded shop itself for a figure for right now, which
+    # has no earlier range to read.
+    def assert_contract_no_rows(metric, seeded_shop)
       other = reader_contract_shop(time_zone: ZONES.first)
-      reader_contract_seed_zero(metric, other, at: local_noon(DAY - 17, ZONES.first))
+      if metric.point_in_time?
+        shop = other
+        _at, range = contract_moment(metric)
+      else
+        shop = seeded_shop
+        range = contract_range(DAY - 20, DAY - 15, ZONES.first)
+        reader_contract_seed_zero(metric, other, at: local_noon(DAY - 17, ZONES.first))
+      end
 
-      contract_answers(metric, shop, contract_range(DAY - 20, DAY - 15, ZONES.first)).each do |name, _data, empty_reason|
+      contract_answers(metric, shop, range).each do |name, _data, empty_reason|
         refute_nil(empty_reason, "#{metric.key}: the #{name} reports rows in a range without any")
       end
     end

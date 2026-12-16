@@ -52,5 +52,8 @@ class SumTest < Minitest::Test
 
     assert_equal({ day => sum(0, 2) }, reader.send(:merge_series, { day => sum(5, 1) }, { day => sum(-5, 1) }))
     assert_equal({ day => 3 }, reader.send(:merge_series, { day => 3 }, { day => nil }))
+
+    rate = PostcoAnalytics::Fraction.new(numerator: 1, denominator: 2)
+    assert_equal({ day => rate + rate }, reader.send(:merge_series, { day => rate }, { day => rate }))
   end
 end

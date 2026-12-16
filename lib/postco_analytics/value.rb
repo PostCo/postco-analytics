@@ -41,6 +41,7 @@ module PostcoAnalytics
       if ["ratio", "average"].include?(unit)
         raise ArgumentError, "#{unit == "average" ? "an" : "a"} #{unit} must be a PostcoAnalytics::Fraction, got #{amount.inspect}"
       end
+
       amount = amount.amount if amount.is_a?(Sum)
       return amount if amount.is_a?(Integer)
       return 0 if amount.nil?

@@ -7,8 +7,8 @@ No answer changes until a reader returns a `Sum`.
 ### Added
 
 - `PostcoAnalytics::Sum.new(amount:, rows:)`, which a reader may return in place of an Integer. A total,
-  series or comparison that is 0 although rows matched then has no `empty_reason`; with no rows it still
-  says `no_data`.
+  series or comparison that is 0 although rows matched then has no `empty_reason`; with no rows it
+  keeps the one it had.
 - The optional `reader_contract_seed_zero` in `ReaderContract`. Without it, the new check is skipped.
 
 ### Upgrading

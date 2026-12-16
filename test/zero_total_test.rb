@@ -32,7 +32,7 @@ class ZeroTotalTest < Minitest::Test
     end
   end
 
-  # Doesn't opt in: a plain Integer, as on v0.2.0.
+  # Doesn't say how many rows matched.
   class PlainNet < Net
     private
 

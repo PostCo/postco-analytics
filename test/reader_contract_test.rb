@@ -242,6 +242,18 @@ class ReaderContractCatchesTest < Minitest::Test
     def value_of(rows) = PostcoAnalytics::Sum.new(amount: rows.sum(&:amount), rows: rows.size)
   end
 
+  # Claims a row even for a shop without any.
+  class OpenNetAlwaysRows < OpenNet
+    private
+
+    def value_of(rows) = PostcoAnalytics::Sum.new(amount: rows.sum(&:amount), rows: 1)
+  end
+
+  # Loses the row count in one grain of its own series.
+  class PlainMonths < Net
+    def series = grain == "month" ? super.transform_values(&:amount) : super
+  end
+
   class ZeroSeeded < ReaderContractTest
     READER = Net
 
@@ -269,15 +281,37 @@ class ReaderContractCatchesTest < Minitest::Test
     READER = EveryShopsRows
   end
 
+  class ZeroPlainMonths < ZeroSeeded
+    READER = PlainMonths
+  end
+
   class ZeroRightNow < ZeroSeeded
+    READER = OpenNet
+
     def reader_contract_catalog
       @reader_contract_catalog ||= FakeProduct.catalog(
         definitions: {
           "fake.open_net" => FakeProduct.definition(
-            unit: "minor_currency_units", grains: ["total"], operations: [:query], reader: OpenNet.with, point_in_time: true,
+            unit: "minor_currency_units", grains: ["total"], operations: [:query], reader: self.class::READER.with, point_in_time: true,
           ),
         },
       )
+    end
+  end
+
+  class ZeroRightNowAlwaysRows < ZeroRightNow
+    READER = OpenNetAlwaysRows
+  end
+
+  class ZeroPrivateSeed < ZeroSeeded
+    private :reader_contract_seed_zero
+  end
+
+  # Says 0, but its facts add up to something else.
+  class ZeroClaimed < ZeroSeeded
+    def reader_contract_seed_zero(_metric, shop, at:)
+      FakeProduct.record(shop: shop, at: at, amount: 700)
+      0
     end
   end
 
@@ -292,13 +326,15 @@ class ReaderContractCatchesTest < Minitest::Test
     end
   end
 
-  [ZeroSeeded, ZeroUnreported, ZeroEveryDay, ZeroEveryShop, ZeroRightNow, ZeroNeverSeeded, ZeroMisSeeded]
-    .each { |kit| Minitest::Runnable.runnables.delete(kit) }
+  [
+    ZeroSeeded, ZeroUnreported, ZeroEveryDay, ZeroEveryShop, ZeroPlainMonths, ZeroRightNow, ZeroRightNowAlwaysRows,
+    ZeroPrivateSeed, ZeroClaimed, ZeroNeverSeeded, ZeroMisSeeded,
+  ].each { |kit| Minitest::Runnable.runnables.delete(kit) }
 
   def run_zero_check(kit) = kit.new("test_reader_contract_tells_a_real_zero_from_no_rows").run
 
   def test_a_reader_reporting_its_rows_passes_the_zero_check
-    [ZeroSeeded, ZeroRightNow].each do |kit|
+    [ZeroSeeded, ZeroRightNow, ZeroPrivateSeed].each do |kit|
       result = run_zero_check(kit)
 
       assert(result.passed?, "#{kit}: #{result.failures.map(&:message).join}")
@@ -313,6 +349,9 @@ class ReaderContractCatchesTest < Minitest::Test
     ZeroUnreported => /fake.net: the total says no data for rows that add up to 0/,
     ZeroEveryDay => /fake.net: the day series reports rows in a range without any/,
     ZeroEveryShop => /fake.net: the total reports rows in a range without any/,
+    ZeroPlainMonths => /fake.net: the month series says no data for rows that add up to 0/,
+    ZeroRightNowAlwaysRows => /fake.open_net: the total reports rows in a range without any/,
+    ZeroClaimed => /fake.net: the total is not 0 for the facts/,
     ZeroNeverSeeded => /reader_contract_seed_zero seeded no metric/,
     ZeroMisSeeded => /fake.net: reader_contract_seed_zero must give 0/,
   }.each do |kit, message|
