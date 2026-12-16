@@ -29,7 +29,7 @@ module PostcoAnalytics
     # Santiago turned midnight back to 23:00 at the end of this day, so this is its second 23:30.
     REPEATED_HOUR_ZONE = "America/Santiago"
     REPEATED_HOUR_DAY = Date.new(2026, 4, 4)
-    REPEATED_HOUR_AT = Time.utc(2026, 4, 5, 3, 30)
+    REPEATED_HOUR_AT = Time.utc(2026, 4, 5, 3, 30).in_time_zone(REPEATED_HOUR_ZONE)
     UNKNOWN = "postco_analytics_unknown"
 
     def test_reader_contract_has_metrics_to_check
