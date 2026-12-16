@@ -26,6 +26,10 @@ module PostcoAnalytics
   module ReaderContract
     ZONES = ["Asia/Kuala_Lumpur", "America/Los_Angeles"].freeze
     DAY = Date.new(2026, 6, 10)
+    # Santiago turned midnight back to 23:00 at the end of this day, so this is its second 23:30.
+    REPEATED_HOUR_ZONE = "America/Santiago"
+    REPEATED_HOUR_DAY = Date.new(2026, 4, 4)
+    REPEATED_HOUR_AT = Time.utc(2026, 4, 5, 3, 30)
     UNKNOWN = "postco_analytics_unknown"
 
     def test_reader_contract_has_metrics_to_check
@@ -251,6 +255,27 @@ module PostcoAnalytics
             "#{metric.key} in #{zone}: the day series cuts days differently from the total",
           )
         end
+      end
+    end
+
+    def test_reader_contract_counts_the_hour_repeated_at_midnight_on_its_own_day
+      contract_metrics.reject(&:point_in_time?).each do |metric|
+        shop = reader_contract_shop(time_zone: REPEATED_HOUR_ZONE)
+        expected = Value.integer(reader_contract_seed(metric, shop, at: REPEATED_HOUR_AT), unit: metric.unit)
+        day = REPEATED_HOUR_DAY
+        totals = [day, day + 1].map do |date|
+          Value.integer(contract_query(metric, shop, contract_range(date, date, REPEATED_HOUR_ZONE)).total, unit: metric.unit)
+        end
+
+        assert_equal([expected, 0], totals, "#{metric.key}: a fact in the hour repeated at midnight is not on its own day only")
+        next unless metric.supports_grain?("day")
+
+        days = contract_query(metric, shop, contract_range(day, day + 1, REPEATED_HOUR_ZONE), grain: "day").series
+        assert_equal(
+          [expected, 0],
+          days.map { |point| Value.integer(point[:amount], unit: metric.unit) },
+          "#{metric.key}: the day series puts a fact in the hour repeated at midnight on another day",
+        )
       end
     end
 

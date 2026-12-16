@@ -126,11 +126,11 @@ module PostcoAnalytics
 
     def all_time? = relative_range == ALL_TIME
 
-    # The range the queries run against, in the shop's zone.
+    # The range the queries run against, in the shop's zone. It ends the instant before the next day
+    # starts, not at 23:59: where clocks change at midnight, 23:59 comes twice or not at all.
     def to_time_range
-      Time.use_zone(time_zone) do
-        start_date.in_time_zone(time_zone).beginning_of_day..end_date.in_time_zone(time_zone).end_of_day
-      end
+      next_day = (end_date + 1).in_time_zone(time_zone)
+      start_date.in_time_zone(time_zone)..(next_day - Rational(1, 1_000_000_000))
     end
 
     def days

@@ -8,6 +8,8 @@
   group in both periods shows the later period's. Every reader that already gives attributes gets this.
 - A reader's attributes may no longer be named `period_a`, `period_b`, `absolute_change`, `relative_change` or
   `relative_change_formatted`.
+- Where clocks change at midnight, such as Santiago, Cairo, Beirut and Nuuk, a period that ends on that day now
+  ends with the day. It used to leave out the hour that repeats, or run on into the next day.
 
 Nothing else changes until a reader returns a `Sum`.
 
@@ -17,6 +19,8 @@ Nothing else changes until a reader returns a `Sum`.
   series or comparison that is 0 although rows matched then has no `empty_reason`; with no rows it
   keeps the one it had.
 - The optional `reader_contract_seed_zero` in `ReaderContract`. Without it, the new check is skipped.
+- `ReaderContract` checks that a fact in the hour repeated at midnight counts on its own day only. Every app's
+  kit runs it.
 
 ### Upgrading
 

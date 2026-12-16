@@ -230,6 +230,7 @@ end
 For every metric it checks that:
 - the total is exactly the seeded fact, with another shop's fact present;
 - days are cut at the shop's local midnight, in the total and in the day series;
+- where clocks go back at midnight, a fact in the repeated hour counts on its own day only;
 - a month bucket equals the total over the same days, so an average is not added up day by day;
 - an additive metric's series adds up to its total;
 - every dimension puts the one seeded fact in a group, whole;
