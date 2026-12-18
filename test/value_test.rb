@@ -158,4 +158,32 @@ class ValueTest < Minitest::Test
   ensure
     Money.default_formatting_rules = rules
   end
+
+  # A minus sign belongs to the figure, never to the digits that get grouped.
+  def test_a_negative_count_keeps_its_minus_sign_ahead_of_the_digits
+    { 0 => "0", 100 => "100", 1_234_567 => "1,234,567", -1 => "-1", -99 => "-99", -100 => "-100", -240 => "-240", -999 => "-999", -1000 => "-1,000", -123_456 => "-123,456" }
+      .each do |number, formatted|
+        assert_equal(
+          { value: number, formatted: formatted, currency: nil, exponent: nil },
+          Value.encode_whole(number, unit: "count"),
+          "count #{number}",
+        )
+      end
+  end
+
+  def test_a_negative_average_keeps_its_minus_sign_and_its_tenth
+    { -990 => "-99.0", -1000 => "-100.0", -2400 => "-240.0", -10_005 => "-1,000.5", -1_234_560 => "-123,456.0", 1_000 => "100.0", 12_340_005 => "1,234,000.5" }
+      .each do |whole, formatted|
+        assert_equal(
+          { value: whole, formatted: formatted, currency: nil, exponent: 1 },
+          Value.encode_whole(whole, unit: "average"),
+          "average #{whole}",
+        )
+      end
+  end
+
+  def test_a_negative_ratio_and_amount_of_money_are_unchanged
+    assert_equal("-12.34%", Value.encode_whole(-1234, unit: "ratio")[:formatted])
+    assert_equal("-$1,234.56", Value.encode_whole(-123_456, unit: "minor_currency_units", currency: "USD")[:formatted])
+  end
 end

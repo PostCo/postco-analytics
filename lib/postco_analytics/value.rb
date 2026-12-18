@@ -59,8 +59,13 @@ module PostcoAnalytics
       end
     end
 
+    # @param number [Integer, String] a count, or an average already rounded to its tenth such as "-100.0"
+    # The sign comes off before the digits are grouped: grouped together, "-100" reads "-,100".
     def format_count(number)
-      ActiveSupport::NumberHelper.number_to_delimited(number)
+      digits = number.to_s
+      return ActiveSupport::NumberHelper.number_to_delimited(number) unless digits.start_with?("-")
+
+      "-#{ActiveSupport::NumberHelper.number_to_delimited(digits.delete_prefix("-"))}"
     end
 
     private

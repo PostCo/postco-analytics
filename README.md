@@ -11,7 +11,7 @@ The gem owns dates, validation, ranking, change math, value encoding, the envelo
 
 ```ruby
 # Gemfile
-gem "postco_analytics", git: "https://github.com/PostCo/postco-analytics.git", tag: "v0.2.1"
+gem "postco_analytics", git: "https://github.com/PostCo/postco-analytics.git", tag: "v0.2.2"
 ```
 
 Set Money's defaults once, app-wide, as Tapir does; the gem formats every amount with them. The gem puts
