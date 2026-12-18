@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.2
+
+### Fixed
+
+- Negative counts and averages now display correctly in totals and groups. For example, a drop of 240
+  displays as `-240` instead of `-,240`. Numeric values are unchanged.
+- Nothing else changes. Counts that are 0 or more, amounts of money and ratios read as before.
+
+### Upgrading
+
+- `~> 0.2.0` accepts this version. An app that shows these figures moves its Gemfile tag to `v0.2.2`.
+
 ## 0.2.1
 
 ### Answers that change

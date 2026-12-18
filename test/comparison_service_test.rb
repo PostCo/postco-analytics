@@ -397,4 +397,42 @@ class ComparisonServiceTest < Minitest::Test
 
     assert_match(/\Aperiod_a can't be all_time/, error.message)
   end
+
+  CHANGES = FakeProduct.catalog(
+    definitions: {
+      "fake.change" => FakeProduct.definition(
+        dimensions: ["country"], reader: FakeProduct::Facts.with(aggregate: :sum, accepted_filters: ["country"]),
+      ),
+    },
+  )
+
+  # The minus sign sits ahead of the digits, whatever length they are. A count of 240 falling to 0 is -240.
+  def test_a_fall_in_a_count_reads_with_its_minus_sign_in_total_and_in_groups
+    { 99 => "-99", 100 => "-100", 240 => "-240", 1_000 => "-1,000", 123_456 => "-123,456" }.each do |earlier, formatted|
+      FakeProduct.reset!
+      FakeProduct.record(shop: shop, at: at("2026-05-10 10:00"), amount: earlier)
+      change = { value: -earlier, formatted: formatted, currency: nil, exponent: nil }
+      total = compare_change
+
+      assert_equal(change, total[:data][:absolute_change], formatted)
+      assert_equal("-100.0%", total[:data][:relative_change_formatted])
+      assert_equal(change, compare_change(dimension: "country")[:data][:groups].first[:absolute_change], formatted)
+    end
+  end
+
+  def test_a_fall_in_an_average_reads_with_its_minus_sign
+    FakeProduct.record(shop: shop, at: at("2026-05-10 10:00"), amount: 240)
+    FakeProduct.record(shop: shop, at: at("2026-06-10 10:00"), amount: 0)
+    result = compare("fake.rating", period_a: may, period_b: june)
+
+    assert_equal({ value: -2_400, formatted: "-240.0", currency: nil, exponent: 1 }, result[:data][:absolute_change])
+  end
+
+  private
+
+  def compare_change(**options)
+    PostcoAnalytics::ComparisonService.new(
+      shop: shop, metric: CHANGES.fetch("fake.change"), period_a: may, period_b: june, correlation_id: "req-1", **options,
+    ).call
+  end
 end
